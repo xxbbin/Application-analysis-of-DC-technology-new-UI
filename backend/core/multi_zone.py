@@ -181,21 +181,22 @@ def _network_plan(sequence_id, results, tie_results, zones, kb, request, perspec
     )
 
 
-def _partitioned(options, perspective, plan_factory):
-    """精确分支定界。片区独立最小费用是剩余片区与非负联络费用的下界。"""
+def _partitioned(options, perspective, plan_factory, link_lower_bound):
+    """用片区与走廊的独立最小年费为精确分支定界提供下界。"""
     if not all(options):
         return {}
-    options = [sorted(row, key=lambda item: (getattr(item.costs, perspective), item.sequence_id)) for row in options]
+    options = [sorted(((getattr(result.costs, perspective), result) for result in row),
+                      key=lambda item: (item[0], item[1].sequence_id)) for row in options]
     n = len(options)
     best = {}
     limits = {}
-    suffix = [0.0] * (n + 1)
+    suffix = [link_lower_bound] * (n + 1)
     remaining_dc = [False] * (n + 1)
     remaining_ac = [True] * (n + 1)
     for i in range(n - 1, -1, -1):
-        suffix[i] = suffix[i + 1] + getattr(options[i][0].costs, perspective)
-        remaining_dc[i] = remaining_dc[i + 1] or any(r.system_type != "AC" for r in options[i])
-        remaining_ac[i] = remaining_ac[i + 1] and any(r.system_type == "AC" for r in options[i])
+        suffix[i] = suffix[i + 1] + options[i][0][0]
+        remaining_dc[i] = remaining_dc[i + 1] or any(r.system_type != "AC" for _, r in options[i])
+        remaining_ac[i] = remaining_ac[i + 1] and any(r.system_type == "AC" for _, r in options[i])
     stack = [(0, [], 0.0, False)]
     while stack:
         start, selected, spent, has_dc = stack.pop()
@@ -214,8 +215,8 @@ def _partitioned(options, perspective, plan_factory):
             if cost < limits.get(has_dc, float("inf")):
                 limits[has_dc], best[has_dc] = cost, plan
             continue
-        for result in reversed(options[start]):
-            stack.append((start + 1, [*selected, result], spent + getattr(result.costs, perspective),
+        for cost, result in reversed(options[start]):
+            stack.append((start + 1, [*selected, result], spent + cost,
                           has_dc or result.system_type != "AC"))
     return best
 
@@ -239,8 +240,11 @@ def evaluate_horizon(request, horizon, kb=None):
         options = [{key: r for key, r in result.candidates_by_perspective[perspective].items() if r.feasible}
                    for result in zone_results.values()]
 
+        def tie_sequence(result):
+            return "AC_110_10_04" if result.system_type == "HYBRID" else result.sequence_id
+
         def make_plan(seq_id, results):
-            ids = {r.zone_id: ("AC_110_10_04" if r.system_type == "HYBRID" else r.sequence_id) for r in results}
+            ids = {r.zone_id: tie_sequence(r) for r in results}
             ties = [tie(i, ids[link.from_zone_id], ids[link.to_zone_id]) for i, link in enumerate(links)]
             return _network_plan(seq_id, results, ties, zone_map, kb, request, perspective)
 
@@ -251,7 +255,11 @@ def evaluate_horizon(request, horizon, kb=None):
         )
         # Search category optima independently so the comparison includes the best
         # genuinely differentiated plan even when a unified plan wins overall.
-        partitioned = _partitioned([list(row.values()) for row in options], perspective, make_plan)
+        tie_options = {zone.zone_id: {tie_sequence(r) for r in row.values()} for zone, row in zip(zones, options)}
+        link_lower_bound = fsum(min((tie(i, a, b).annual_cost_wan_yr
+                                    for a in tie_options[link.from_zone_id] for b in tie_options[link.to_zone_id]),
+                                   default=0) for i, link in enumerate(links))
+        partitioned = _partitioned([list(row.values()) for row in options], perspective, make_plan, link_lower_bound)
         partition_ranked = sorted(partitioned.values(), key=lambda p: getattr(p.costs, perspective))
         unified_by_p[perspective] = unified
         best_unified[perspective] = unified[0] if unified else None

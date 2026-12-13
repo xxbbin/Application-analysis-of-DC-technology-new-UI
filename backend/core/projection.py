@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 from math import atan, atan2, cos, degrees, hypot, radians, sin, sqrt, tan
 
-from shapely.geometry import mapping, shape
+from shapely import make_valid, union_all
+from shapely.geometry import MultiPolygon, Polygon, mapping, shape
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import nearest_points, transform
 
@@ -41,6 +42,17 @@ def _longitude_correction(sin_azimuth: float, cos_sq: float, sigma: float, cos_m
 
 def _reduced_latitude(lat: float) -> float:
     return atan((1 - _F) * tan(radians(lat)))
+
+
+def _repair_transformed_polygon(geometry: BaseGeometry) -> BaseGeometry:
+    if geometry.is_valid:
+        return geometry
+    # At a shared vertex, projection and floating-point rounding can turn
+    # valid clipped polygon components into crossing rings or line remnants.
+    repaired = make_valid(geometry)
+    if isinstance(repaired, (Polygon, MultiPolygon)):
+        return repaired
+    return union_all([part for part in getattr(repaired, "geoms", ()) if isinstance(part, (Polygon, MultiPolygon))])
 
 
 @dataclass(frozen=True)
@@ -103,14 +115,17 @@ class LocalProjection:
         source = shape(geometry.model_dump())
         if source.is_empty or not source.is_valid:
             raise ValueError("用地或网格须为有效的非空多边形")
-        projected = transform(self.forward, source)
+        projected = _repair_transformed_polygon(transform(self.forward, source))
         if not projected.is_valid or projected.area <= 0:
             raise ValueError("投影后的多边形无效或面积为零")
         return projected
 
     def unproject(self, geometry: BaseGeometry) -> AreaGeometry:
-        payload = mapping(transform(self.inverse, geometry))
-        model = PolygonGeometry if geometry.geom_type == "Polygon" else MultiPolygonGeometry
+        geographic = _repair_transformed_polygon(transform(self.inverse, geometry))
+        if geographic.is_empty:
+            raise ValueError("反算后的多边形面积为零")
+        payload = mapping(geographic)
+        model = PolygonGeometry if geographic.geom_type == "Polygon" else MultiPolygonGeometry
         return model.model_validate(payload)
 
 

@@ -3,7 +3,7 @@
 from math import fsum
 
 from .finance import capital_recovery_factor
-from .hybrid_solver import hybrid_networks, pv_savings
+from .hybrid_solver import hybrid_geometry_candidates, hybrid_networks, pv_savings
 from .judge import best_candidate, judge_zone
 from .layer_solvers import create_layer_solver
 from .schemas import (
@@ -106,11 +106,11 @@ def evaluate_single_zone_sequence(zone, sequence, kb, request):
                    sequence.dominant_standard, layers[::-1], power, kb, request, traces=traces)
 
 
-def _hybrid_results(zone, request, kb, projection):
+def _hybrid_results(zone, request, kb, projection, geometry_candidates):
     return [
         _result(zone, HYBRID, "中压交直流混联分供", "HYBRID", "AC_10kV", item.layers,
                 item.upstream_load_mw, kb, request, item.detail, item.traces)
-        for item in hybrid_networks(zone, request, kb, projection)
+        for item in hybrid_networks(zone, request, kb, projection, geometry_candidates=geometry_candidates)
     ]
 
 
@@ -126,7 +126,7 @@ def _hybrid_placeholder(zone, results, perspective):
     )
 
 
-def evaluate_candidates(zone, request, kb, projection=None, *, ac_cache=None):
+def evaluate_candidates(zone, request, kb, projection=None, *, ac_cache=None, geometry_candidates=None):
     selected = request.candidate_sequence_ids
     pure = {
         sequence.sequence_id: (ac_cache[sequence.sequence_id] if ac_cache is not None and sequence.sequence_id in ac_cache
@@ -135,17 +135,20 @@ def evaluate_candidates(zone, request, kb, projection=None, *, ac_cache=None):
     }
     if selected is not None and HYBRID not in selected:
         return {p: pure for p in PERSPECTIVES}
-    hybrids = _hybrid_results(zone, request, kb, projection)
+    hybrids = _hybrid_results(zone, request, kb, projection, geometry_candidates)
     return {
         p: {**pure, HYBRID: best_candidate(hybrids, p) or _hybrid_placeholder(zone, hybrids, p)}
         for p in PERSPECTIVES
     }
 
 
-def breakeven_dc_cost_scale(zone, request, kb=None, projection=None, initial=None):
+def breakeven_dc_cost_scale(zone, request, kb=None, projection=None, initial=None, *, geometry_candidates=None):
     kb = kb or default_spec()
     rules = kb.decision_defaults
-    initial = initial or evaluate_candidates(zone, request, kb, projection)
+    if geometry_candidates is None and (request.candidate_sequence_ids is None or HYBRID in request.candidate_sequence_ids):
+        # 换流造价系数只影响设备经济比选。空间剥离与飞地剪枝的直流干线年费不依赖该系数。
+        geometry_candidates = hybrid_geometry_candidates(zone, request, kb, projection)
+    initial = initial or evaluate_candidates(zone, request, kb, projection, geometry_candidates=geometry_candidates)
     ac_cache = {key: value for key, value in initial[request.perspective].items() if value.system_type == "AC"}
     ac_min = {p: best_candidate(ac_cache.values(), p) for p in PERSPECTIVES}
     cache = {}
@@ -155,7 +158,8 @@ def breakeven_dc_cost_scale(zone, request, kb=None, projection=None, initial=Non
             return None
         if scale not in cache:
             revised = request.model_copy(update={"dc_converter_cost_scale": scale})
-            cache[scale] = evaluate_candidates(zone, revised, kb, projection, ac_cache=ac_cache)
+            cache[scale] = evaluate_candidates(zone, revised, kb, projection, ac_cache=ac_cache,
+                                               geometry_candidates=geometry_candidates)
         dc = best_candidate((r for r in cache[scale][perspective].values() if r.system_type != "AC"), perspective)
         return getattr(dc.costs, perspective) - getattr(ac_min[perspective].costs, perspective) if dc else None
 
@@ -184,9 +188,13 @@ def breakeven_dc_cost_scale(zone, request, kb=None, projection=None, initial=Non
 def evaluate_single_zone(zone, request=None, kb=None, projection=None):
     kb = kb or default_spec()
     request = request or PlanningRequest(zones=[zone])
-    alternatives = evaluate_candidates(zone, request, kb, projection)
+    geometry_candidates = ()
+    if request.candidate_sequence_ids is None or HYBRID in request.candidate_sequence_ids:
+        geometry_candidates = hybrid_geometry_candidates(zone, request, kb, projection)
+    alternatives = evaluate_candidates(zone, request, kb, projection, geometry_candidates=geometry_candidates)
     decisions = {p: judge_zone(zone, results, p, kb) for p, results in alternatives.items()}
-    scales = (breakeven_dc_cost_scale(zone, request, kb, projection, alternatives)
+    scales = (breakeven_dc_cost_scale(zone, request, kb, projection, alternatives,
+                                     geometry_candidates=geometry_candidates)
               if request.include_breakeven else {})
     return SingleZoneResult(
         zone=zone, perspective=request.perspective, candidates=alternatives[request.perspective],

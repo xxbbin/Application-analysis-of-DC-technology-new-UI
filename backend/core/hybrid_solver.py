@@ -174,11 +174,17 @@ def solve_trunk(solver, layer, load_mw, length_km) -> TrunkDetail:
     return min(options, key=lambda x: x.capex_wan_yr + x.om_wan_yr + x.loss_wan_yr)
 
 
-def hybrid_networks(zone, request, kb, projection=None) -> list[HybridNetwork]:
+def hybrid_geometry_candidates(zone, request, kb, projection=None):
+    projection = projection or projection_for([p.geometry for p in zone.parcels if p.geometry])
+    return tuple(_geometry_candidates(zone, kb, request, projection)) if projection else ()
+
+
+def hybrid_networks(zone, request, kb, projection=None, *, geometry_candidates=None) -> list[HybridNetwork]:
     if not zone.parcels:
         return []
-    projection = projection or projection_for([p.geometry for p in zone.parcels if p.geometry])
-    if not projection:
+    if geometry_candidates is None:
+        geometry_candidates = hybrid_geometry_candidates(zone, request, kb, projection)
+    if not geometry_candidates:
         return []
     ac_mv, ac_lv = kb.sequence("AC_110_10_04").layers
     dc_mv, dc_lv = kb.sequence("DC_10_0375").layers
@@ -190,7 +196,7 @@ def hybrid_networks(zone, request, kb, projection=None) -> list[HybridNetwork]:
     })
     rules = kb.hybrid_rules
     networks = []
-    for ac_zone, dc_zone, geometry in _geometry_candidates(zone, kb, request, projection):
+    for ac_zone, dc_zone, geometry in geometry_candidates:
         ac = ACLayerSolver(kb, request, ac_zone)
         dc = DCLayerSolver(kb, request, dc_zone.model_copy(update={"laying_mode": "cable", "cable_ratio": 1}))
         ac_low = ac.solve_layer(ac_lv, ac_zone.peak_load_mw)
