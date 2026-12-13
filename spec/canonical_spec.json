@@ -1,0 +1,3081 @@
+{
+  "metadata": {
+    "version": "1.1.0",
+    "description": "M1 交直流规划权威参数契约",
+    "currency": "万元 (10k CNY)",
+    "power_unit": "MW / MVA",
+    "length_unit": "km",
+    "area_unit": "km2"
+  },
+  "macro_defaults": {
+    "discount_rate": 0.07,
+    "ac_substation_life_years": 25,
+    "ac_line_life_years": 30,
+    "dc_converter_life_years": 20,
+    "dc_line_life_years": 30,
+    "ac_substation_om_rate": 0.025,
+    "ac_line_om_rate": 0.02,
+    "dc_converter_om_rate": 0.028,
+    "dc_line_om_rate": 0.02,
+    "cg_hexagon": 2.598076211353316,
+    "cg_square": 2.0,
+    "kq_default": 1.22,
+    "kc_default": 1.2,
+    "gamma_loss": 0.35,
+    "gamma_u_volt": 0.5,
+    "tau0_hours": 8760.0,
+    "t_max_hours_default": 4800.0,
+    "electricity_price_yuan_per_kwh": 0.65,
+    "voll_yuan_per_kwh_by_reliability": {
+      "normal": 20.0,
+      "high": 45.0,
+      "precision": 80.0
+    },
+    "dc_converter_cost_scale_default": 1.0,
+    "land_cost_share_in_fixed_station": 0.35,
+    "n_minus_1_overload_factor": 1.3,
+    "shared_hub_min_share": 0.18
+  },
+  "conductor_library": {
+    "AC_10kV": {
+      "cable": [
+        {
+          "section_mm2": 150,
+          "i_th_a": 340.0,
+          "r0_ohm_per_km": 0.16,
+          "x0_ohm_per_km": 0.095,
+          "cost_wan_per_km": 115.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 430.0,
+          "r0_ohm_per_km": 0.098,
+          "x0_ohm_per_km": 0.088,
+          "cost_wan_per_km": 148.0
+        },
+        {
+          "section_mm2": 300,
+          "i_th_a": 490.0,
+          "r0_ohm_per_km": 0.078,
+          "x0_ohm_per_km": 0.084,
+          "cost_wan_per_km": 175.0
+        },
+        {
+          "section_mm2": 400,
+          "i_th_a": 560.0,
+          "r0_ohm_per_km": 0.06,
+          "x0_ohm_per_km": 0.08,
+          "cost_wan_per_km": 212.0
+        }
+      ],
+      "overhead": [
+        {
+          "section_mm2": 120,
+          "i_th_a": 310.0,
+          "r0_ohm_per_km": 0.27,
+          "x0_ohm_per_km": 0.34,
+          "cost_wan_per_km": 42.0
+        },
+        {
+          "section_mm2": 185,
+          "i_th_a": 410.0,
+          "r0_ohm_per_km": 0.175,
+          "x0_ohm_per_km": 0.325,
+          "cost_wan_per_km": 54.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 480.0,
+          "r0_ohm_per_km": 0.135,
+          "x0_ohm_per_km": 0.315,
+          "cost_wan_per_km": 66.0
+        }
+      ]
+    },
+    "AC_20kV": {
+      "cable": [
+        {
+          "section_mm2": 150,
+          "i_th_a": 325.0,
+          "r0_ohm_per_km": 0.16,
+          "x0_ohm_per_km": 0.102,
+          "cost_wan_per_km": 135.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 415.0,
+          "r0_ohm_per_km": 0.098,
+          "x0_ohm_per_km": 0.094,
+          "cost_wan_per_km": 172.0
+        },
+        {
+          "section_mm2": 300,
+          "i_th_a": 475.0,
+          "r0_ohm_per_km": 0.078,
+          "x0_ohm_per_km": 0.09,
+          "cost_wan_per_km": 204.0
+        },
+        {
+          "section_mm2": 400,
+          "i_th_a": 540.0,
+          "r0_ohm_per_km": 0.06,
+          "x0_ohm_per_km": 0.085,
+          "cost_wan_per_km": 248.0
+        }
+      ],
+      "overhead": [
+        {
+          "section_mm2": 120,
+          "i_th_a": 305.0,
+          "r0_ohm_per_km": 0.27,
+          "x0_ohm_per_km": 0.355,
+          "cost_wan_per_km": 48.0
+        },
+        {
+          "section_mm2": 185,
+          "i_th_a": 400.0,
+          "r0_ohm_per_km": 0.175,
+          "x0_ohm_per_km": 0.34,
+          "cost_wan_per_km": 62.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 470.0,
+          "r0_ohm_per_km": 0.135,
+          "x0_ohm_per_km": 0.33,
+          "cost_wan_per_km": 75.0
+        }
+      ]
+    },
+    "AC_35kV": {
+      "cable": [
+        {
+          "section_mm2": 120,
+          "i_th_a": 325.0,
+          "r0_ohm_per_km": 0.195,
+          "x0_ohm_per_km": 0.115,
+          "cost_wan_per_km": 155.0
+        },
+        {
+          "section_mm2": 185,
+          "i_th_a": 405.0,
+          "r0_ohm_per_km": 0.128,
+          "x0_ohm_per_km": 0.106,
+          "cost_wan_per_km": 195.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 465.0,
+          "r0_ohm_per_km": 0.098,
+          "x0_ohm_per_km": 0.1,
+          "cost_wan_per_km": 235.0
+        },
+        {
+          "section_mm2": 300,
+          "i_th_a": 525.0,
+          "r0_ohm_per_km": 0.078,
+          "x0_ohm_per_km": 0.095,
+          "cost_wan_per_km": 275.0
+        }
+      ],
+      "overhead": [
+        {
+          "section_mm2": 95,
+          "i_th_a": 295.0,
+          "r0_ohm_per_km": 0.34,
+          "x0_ohm_per_km": 0.39,
+          "cost_wan_per_km": 46.0
+        },
+        {
+          "section_mm2": 150,
+          "i_th_a": 395.0,
+          "r0_ohm_per_km": 0.215,
+          "x0_ohm_per_km": 0.37,
+          "cost_wan_per_km": 60.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 510.0,
+          "r0_ohm_per_km": 0.135,
+          "x0_ohm_per_km": 0.35,
+          "cost_wan_per_km": 82.0
+        }
+      ]
+    },
+    "AC_04kV": {
+      "cable": [
+        {
+          "section_mm2": 95,
+          "i_th_a": 240.0,
+          "r0_ohm_per_km": 0.247,
+          "x0_ohm_per_km": 0.08,
+          "cost_wan_per_km": 58.0
+        },
+        {
+          "section_mm2": 150,
+          "i_th_a": 310.0,
+          "r0_ohm_per_km": 0.16,
+          "x0_ohm_per_km": 0.076,
+          "cost_wan_per_km": 74.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 410.0,
+          "r0_ohm_per_km": 0.098,
+          "x0_ohm_per_km": 0.072,
+          "cost_wan_per_km": 96.0
+        }
+      ],
+      "overhead": [
+        {
+          "section_mm2": 70,
+          "i_th_a": 210.0,
+          "r0_ohm_per_km": 0.44,
+          "x0_ohm_per_km": 0.29,
+          "cost_wan_per_km": 22.0
+        },
+        {
+          "section_mm2": 120,
+          "i_th_a": 295.0,
+          "r0_ohm_per_km": 0.27,
+          "x0_ohm_per_km": 0.28,
+          "cost_wan_per_km": 30.0
+        },
+        {
+          "section_mm2": 185,
+          "i_th_a": 380.0,
+          "r0_ohm_per_km": 0.175,
+          "x0_ohm_per_km": 0.27,
+          "cost_wan_per_km": 38.0
+        }
+      ]
+    },
+    "DC_20kV_LL": {
+      "cable": [
+        {
+          "section_mm2": 150,
+          "i_th_a": 380.0,
+          "r0_ohm_per_km": 0.125,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 102.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 480.0,
+          "r0_ohm_per_km": 0.076,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 130.0
+        },
+        {
+          "section_mm2": 300,
+          "i_th_a": 545.0,
+          "r0_ohm_per_km": 0.061,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 154.0
+        },
+        {
+          "section_mm2": 400,
+          "i_th_a": 620.0,
+          "r0_ohm_per_km": 0.048,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 186.0
+        }
+      ],
+      "overhead": [
+        {
+          "section_mm2": 120,
+          "i_th_a": 345.0,
+          "r0_ohm_per_km": 0.24,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 36.0
+        },
+        {
+          "section_mm2": 185,
+          "i_th_a": 450.0,
+          "r0_ohm_per_km": 0.155,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 46.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 525.0,
+          "r0_ohm_per_km": 0.12,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 56.0
+        }
+      ]
+    },
+    "DC_40kV_LL": {
+      "cable": [
+        {
+          "section_mm2": 150,
+          "i_th_a": 365.0,
+          "r0_ohm_per_km": 0.125,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 130.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 460.0,
+          "r0_ohm_per_km": 0.076,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 168.0
+        },
+        {
+          "section_mm2": 300,
+          "i_th_a": 525.0,
+          "r0_ohm_per_km": 0.061,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 198.0
+        },
+        {
+          "section_mm2": 400,
+          "i_th_a": 595.0,
+          "r0_ohm_per_km": 0.048,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 238.0
+        }
+      ],
+      "overhead": [
+        {
+          "section_mm2": 120,
+          "i_th_a": 335.0,
+          "r0_ohm_per_km": 0.24,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 44.0
+        },
+        {
+          "section_mm2": 185,
+          "i_th_a": 435.0,
+          "r0_ohm_per_km": 0.155,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 56.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 510.0,
+          "r0_ohm_per_km": 0.12,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 68.0
+        }
+      ]
+    },
+    "DC_3kV_LL": {
+      "cable": [
+        {
+          "section_mm2": 120,
+          "i_th_a": 330.0,
+          "r0_ohm_per_km": 0.155,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 68.0
+        },
+        {
+          "section_mm2": 185,
+          "i_th_a": 420.0,
+          "r0_ohm_per_km": 0.1,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 86.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 490.0,
+          "r0_ohm_per_km": 0.076,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 102.0
+        }
+      ],
+      "overhead": [
+        {
+          "section_mm2": 95,
+          "i_th_a": 280.0,
+          "r0_ohm_per_km": 0.3,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 26.0
+        },
+        {
+          "section_mm2": 150,
+          "i_th_a": 370.0,
+          "r0_ohm_per_km": 0.195,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 34.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 490.0,
+          "r0_ohm_per_km": 0.12,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 46.0
+        }
+      ]
+    },
+    "DC_075kV_LL": {
+      "cable": [
+        {
+          "section_mm2": 95,
+          "i_th_a": 260.0,
+          "r0_ohm_per_km": 0.195,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 46.0
+        },
+        {
+          "section_mm2": 150,
+          "i_th_a": 340.0,
+          "r0_ohm_per_km": 0.125,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 58.0
+        },
+        {
+          "section_mm2": 240,
+          "i_th_a": 445.0,
+          "r0_ohm_per_km": 0.076,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 76.0
+        }
+      ],
+      "overhead": [
+        {
+          "section_mm2": 70,
+          "i_th_a": 220.0,
+          "r0_ohm_per_km": 0.42,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 18.0
+        },
+        {
+          "section_mm2": 120,
+          "i_th_a": 310.0,
+          "r0_ohm_per_km": 0.24,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 24.0
+        },
+        {
+          "section_mm2": 185,
+          "i_th_a": 405.0,
+          "r0_ohm_per_km": 0.155,
+          "x0_ohm_per_km": 0.0,
+          "cost_wan_per_km": 32.0
+        }
+      ]
+    }
+  },
+  "sequences": [
+    {
+      "sequence_id": "AC_110_10_04",
+      "name": "常规交流三级序列 (110/10/0.4kV)",
+      "system_type": "AC",
+      "dominant_standard": "AC_10kV",
+      "terminal_bus_type": "AC",
+      "terminal_voltage_label": "0.4kV",
+      "layers": [
+        {
+          "layer_index": 1,
+          "layer_name": "110/10kV 主变电站与10kV中压馈线",
+          "system_type": "AC",
+          "voltage_label": "10kV",
+          "upstream_voltage_kv": 110.0,
+          "calc_voltage_kv": 10.0,
+          "conductor_group": "AC_10kV",
+          "k_rs": 1.85,
+          "eta_feeder": 0.65,
+          "cos_phi": 0.95,
+          "max_voltage_drop_pct": 6.0,
+          "max_feeders_per_station": 36,
+          "max_station_capacity_mva": 252.0,
+          "require_n_minus_1": true,
+          "station_fixed_cost_wan": 4200.0,
+          "station_capacity_cost_wan_per_mva": 32.0,
+          "unit_capacities_mva": [
+            40.0,
+            50.0,
+            63.0,
+            80.0
+          ],
+          "allowed_unit_counts": [
+            2,
+            3,
+            4
+          ],
+          "no_load_loss_kw_per_mva": 0.65,
+          "load_loss_kw_per_mva": 4.2,
+          "lambda_sub_per_yr": 0.04,
+          "t_sub_hours": 1.2,
+          "lambda_line_per_km_yr": 0.035,
+          "t_line_hours": 2.0
+        },
+        {
+          "layer_index": 2,
+          "layer_name": "10/0.4kV 配电台区与低压网",
+          "system_type": "AC",
+          "voltage_label": "0.4kV",
+          "upstream_voltage_kv": 10.0,
+          "calc_voltage_kv": 0.4,
+          "conductor_group": "AC_04kV",
+          "k_rs": 1.35,
+          "eta_feeder": 0.75,
+          "cos_phi": 0.92,
+          "max_voltage_drop_pct": 5.0,
+          "max_feeders_per_station": 10,
+          "max_station_capacity_mva": 2.5,
+          "require_n_minus_1": false,
+          "station_fixed_cost_wan": 24.0,
+          "station_capacity_cost_wan_per_mva": 28.0,
+          "unit_capacities_mva": [
+            0.4,
+            0.63,
+            0.8,
+            1.0,
+            1.25
+          ],
+          "allowed_unit_counts": [
+            1,
+            2
+          ],
+          "no_load_loss_kw_per_mva": 1.15,
+          "load_loss_kw_per_mva": 8.5,
+          "lambda_sub_per_yr": 0.06,
+          "t_sub_hours": 1.5,
+          "lambda_line_per_km_yr": 0.05,
+          "t_line_hours": 1.8
+        }
+      ]
+    },
+    {
+      "sequence_id": "AC_110_20_04",
+      "name": "升压交流序列 (110/20/0.4kV)",
+      "system_type": "AC",
+      "dominant_standard": "AC_20kV",
+      "terminal_bus_type": "AC",
+      "terminal_voltage_label": "0.4kV",
+      "layers": [
+        {
+          "layer_index": 1,
+          "layer_name": "110/20kV 主变电站与20kV中压馈线",
+          "system_type": "AC",
+          "voltage_label": "20kV",
+          "upstream_voltage_kv": 110.0,
+          "calc_voltage_kv": 20.0,
+          "conductor_group": "AC_20kV",
+          "k_rs": 1.85,
+          "eta_feeder": 0.65,
+          "cos_phi": 0.95,
+          "max_voltage_drop_pct": 6.0,
+          "max_feeders_per_station": 28,
+          "max_station_capacity_mva": 252.0,
+          "require_n_minus_1": true,
+          "station_fixed_cost_wan": 4550.0,
+          "station_capacity_cost_wan_per_mva": 35.0,
+          "unit_capacities_mva": [
+            40.0,
+            50.0,
+            63.0,
+            80.0
+          ],
+          "allowed_unit_counts": [
+            2,
+            3,
+            4
+          ],
+          "no_load_loss_kw_per_mva": 0.68,
+          "load_loss_kw_per_mva": 4.3,
+          "lambda_sub_per_yr": 0.04,
+          "t_sub_hours": 1.2,
+          "lambda_line_per_km_yr": 0.032,
+          "t_line_hours": 2.0
+        },
+        {
+          "layer_index": 2,
+          "layer_name": "20/0.4kV 配电台区与低压网",
+          "system_type": "AC",
+          "voltage_label": "0.4kV",
+          "upstream_voltage_kv": 20.0,
+          "calc_voltage_kv": 0.4,
+          "conductor_group": "AC_04kV",
+          "k_rs": 1.35,
+          "eta_feeder": 0.75,
+          "cos_phi": 0.92,
+          "max_voltage_drop_pct": 5.0,
+          "max_feeders_per_station": 10,
+          "max_station_capacity_mva": 2.5,
+          "require_n_minus_1": false,
+          "station_fixed_cost_wan": 28.0,
+          "station_capacity_cost_wan_per_mva": 31.0,
+          "unit_capacities_mva": [
+            0.4,
+            0.63,
+            0.8,
+            1.0,
+            1.25
+          ],
+          "allowed_unit_counts": [
+            1,
+            2
+          ],
+          "no_load_loss_kw_per_mva": 1.2,
+          "load_loss_kw_per_mva": 8.6,
+          "lambda_sub_per_yr": 0.06,
+          "t_sub_hours": 1.5,
+          "lambda_line_per_km_yr": 0.05,
+          "t_line_hours": 1.8
+        }
+      ]
+    },
+    {
+      "sequence_id": "AC_35_10_04",
+      "name": "35kV 城乡/低密过渡序列 (110/35kV分摊 + 35/10/0.4kV)",
+      "system_type": "AC",
+      "dominant_standard": "AC_10kV",
+      "terminal_bus_type": "AC",
+      "terminal_voltage_label": "0.4kV",
+      "layers": [
+        {
+          "layer_index": 1,
+          "layer_name": "110/35kV 电源容量分摊与35kV送电网",
+          "system_type": "AC",
+          "voltage_label": "35kV",
+          "upstream_voltage_kv": 110.0,
+          "calc_voltage_kv": 35.0,
+          "conductor_group": "AC_35kV",
+          "k_rs": 1.65,
+          "eta_feeder": 0.7,
+          "cos_phi": 0.95,
+          "max_voltage_drop_pct": 7.0,
+          "max_feeders_per_station": 16,
+          "max_station_capacity_mva": 160.0,
+          "require_n_minus_1": false,
+          "shared_upstream_hub": true,
+          "upstream_hub_ref_capacity_mva": 80.0,
+          "upstream_bay_cost_wan": 160.0,
+          "station_fixed_cost_wan": 3200.0,
+          "station_capacity_cost_wan_per_mva": 28.0,
+          "unit_capacities_mva": [
+            10.0,
+            16.0,
+            20.0,
+            25.0,
+            31.5,
+            40.0,
+            50.0,
+            63.0
+          ],
+          "allowed_unit_counts": [
+            1,
+            2
+          ],
+          "no_load_loss_kw_per_mva": 0.55,
+          "load_loss_kw_per_mva": 3.8,
+          "lambda_sub_per_yr": 0.03,
+          "t_sub_hours": 1.0,
+          "lambda_line_per_km_yr": 0.025,
+          "t_line_hours": 1.8
+        },
+        {
+          "layer_index": 2,
+          "layer_name": "35/10kV 变电站与10kV中压配电网",
+          "system_type": "AC",
+          "voltage_label": "10kV",
+          "upstream_voltage_kv": 35.0,
+          "calc_voltage_kv": 10.0,
+          "conductor_group": "AC_10kV",
+          "k_rs": 1.75,
+          "eta_feeder": 0.65,
+          "cos_phi": 0.95,
+          "max_voltage_drop_pct": 6.0,
+          "max_feeders_per_station": 24,
+          "max_station_capacity_mva": 80.0,
+          "require_n_minus_1": true,
+          "station_fixed_cost_wan": 1350.0,
+          "station_capacity_cost_wan_per_mva": 26.0,
+          "unit_capacities_mva": [
+            6.3,
+            10.0,
+            12.5,
+            16.0,
+            20.0,
+            31.5
+          ],
+          "allowed_unit_counts": [
+            2,
+            3
+          ],
+          "no_load_loss_kw_per_mva": 0.72,
+          "load_loss_kw_per_mva": 4.6,
+          "lambda_sub_per_yr": 0.04,
+          "t_sub_hours": 1.2,
+          "lambda_line_per_km_yr": 0.035,
+          "t_line_hours": 2.0
+        },
+        {
+          "layer_index": 3,
+          "layer_name": "10/0.4kV 配电台区与低压网",
+          "system_type": "AC",
+          "voltage_label": "0.4kV",
+          "upstream_voltage_kv": 10.0,
+          "calc_voltage_kv": 0.4,
+          "conductor_group": "AC_04kV",
+          "k_rs": 1.35,
+          "eta_feeder": 0.75,
+          "cos_phi": 0.92,
+          "max_voltage_drop_pct": 5.0,
+          "max_feeders_per_station": 10,
+          "max_station_capacity_mva": 2.5,
+          "require_n_minus_1": false,
+          "station_fixed_cost_wan": 24.0,
+          "station_capacity_cost_wan_per_mva": 28.0,
+          "unit_capacities_mva": [
+            0.4,
+            0.63,
+            0.8,
+            1.0,
+            1.25
+          ],
+          "allowed_unit_counts": [
+            1,
+            2
+          ],
+          "no_load_loss_kw_per_mva": 1.15,
+          "load_loss_kw_per_mva": 8.5,
+          "lambda_sub_per_yr": 0.06,
+          "t_sub_hours": 1.5,
+          "lambda_line_per_km_yr": 0.05,
+          "t_line_hours": 1.8
+        }
+      ]
+    },
+    {
+      "sequence_id": "DC_10_0375",
+      "name": "两级双极直流序列 (±10kV / ±375V)",
+      "system_type": "DC",
+      "dominant_standard": "DC_10kV",
+      "terminal_bus_type": "DC",
+      "terminal_voltage_label": "±375V",
+      "layers": [
+        {
+          "layer_index": 1,
+          "layer_name": "110kV/±10kV 换流站与±10kV直流中压网",
+          "system_type": "DC",
+          "voltage_label": "±10kV",
+          "upstream_voltage_kv": 110.0,
+          "calc_voltage_kv": 20.0,
+          "conductor_group": "DC_20kV_LL",
+          "k_rs": 1.65,
+          "eta_feeder": 0.75,
+          "cos_phi": 1.0,
+          "max_voltage_drop_pct": 5.5,
+          "max_feeders_per_station": 24,
+          "max_station_capacity_mva": 240.0,
+          "require_n_minus_1": true,
+          "station_fixed_cost_wan": 4350.0,
+          "station_capacity_cost_wan_per_mva": 56.0,
+          "unit_capacities_mva": [
+            30.0,
+            40.0,
+            50.0,
+            60.0
+          ],
+          "allowed_unit_counts": [
+            2,
+            3,
+            4
+          ],
+          "dc_voltage_cost_factor": 1.0,
+          "dccb_cost_wan_per_feeder": 110.0,
+          "conv_c0": 0.0028,
+          "conv_c1": 0.0072,
+          "conv_c2": 0.004,
+          "lambda_sub_per_yr": 0.045,
+          "t_sub_hours": 1.1,
+          "lambda_line_per_km_yr": 0.03,
+          "t_line_hours": 1.8
+        },
+        {
+          "layer_index": 2,
+          "layer_name": "±10kV/±375V 直流变压器与末端低压直流网",
+          "system_type": "DC",
+          "voltage_label": "±375V",
+          "upstream_voltage_kv": 20.0,
+          "calc_voltage_kv": 0.75,
+          "conductor_group": "DC_075kV_LL",
+          "k_rs": 1.3,
+          "eta_feeder": 0.8,
+          "cos_phi": 1.0,
+          "max_voltage_drop_pct": 4.5,
+          "max_feeders_per_station": 10,
+          "max_station_capacity_mva": 4.0,
+          "require_n_minus_1": false,
+          "station_fixed_cost_wan": 26.0,
+          "station_capacity_cost_wan_per_mva": 42.0,
+          "unit_capacities_mva": [
+            0.5,
+            0.8,
+            1.0,
+            1.5,
+            2.0
+          ],
+          "allowed_unit_counts": [
+            1,
+            2
+          ],
+          "dc_voltage_cost_factor": 1.0,
+          "dccb_cost_wan_per_feeder": 4.5,
+          "conv_c0": 0.0022,
+          "conv_c1": 0.0065,
+          "conv_c2": 0.0035,
+          "lambda_sub_per_yr": 0.05,
+          "t_sub_hours": 1.2,
+          "lambda_line_per_km_yr": 0.04,
+          "t_line_hours": 1.5
+        }
+      ]
+    },
+    {
+      "sequence_id": "DC_20_15_0375",
+      "name": "三级双极直流序列 (±20kV / ±1.5kV / ±375V)",
+      "system_type": "DC",
+      "dominant_standard": "DC_20kV",
+      "terminal_bus_type": "DC",
+      "terminal_voltage_label": "±375V",
+      "layers": [
+        {
+          "layer_index": 1,
+          "layer_name": "110kV/±20kV 换流站与±20kV中压干线",
+          "system_type": "DC",
+          "voltage_label": "±20kV",
+          "upstream_voltage_kv": 110.0,
+          "calc_voltage_kv": 40.0,
+          "conductor_group": "DC_40kV_LL",
+          "k_rs": 1.65,
+          "eta_feeder": 0.75,
+          "cos_phi": 1.0,
+          "max_voltage_drop_pct": 5.5,
+          "max_feeders_per_station": 20,
+          "max_station_capacity_mva": 240.0,
+          "require_n_minus_1": true,
+          "station_fixed_cost_wan": 5000.0,
+          "station_capacity_cost_wan_per_mva": 64.0,
+          "unit_capacities_mva": [
+            40.0,
+            50.0,
+            60.0,
+            80.0
+          ],
+          "allowed_unit_counts": [
+            2,
+            3,
+            4
+          ],
+          "dc_voltage_cost_factor": 1.08,
+          "dccb_cost_wan_per_feeder": 145.0,
+          "conv_c0": 0.003,
+          "conv_c1": 0.0076,
+          "conv_c2": 0.0042,
+          "lambda_sub_per_yr": 0.045,
+          "t_sub_hours": 1.1,
+          "lambda_line_per_km_yr": 0.028,
+          "t_line_hours": 1.8
+        },
+        {
+          "layer_index": 2,
+          "layer_name": "±20kV/±1.5kV 直流配电站与±1.5kV支线",
+          "system_type": "DC",
+          "voltage_label": "±1.5kV",
+          "upstream_voltage_kv": 40.0,
+          "calc_voltage_kv": 3.0,
+          "conductor_group": "DC_3kV_LL",
+          "k_rs": 1.35,
+          "eta_feeder": 0.78,
+          "cos_phi": 1.0,
+          "max_voltage_drop_pct": 5.0,
+          "max_feeders_per_station": 12,
+          "max_station_capacity_mva": 12.0,
+          "require_n_minus_1": false,
+          "station_fixed_cost_wan": 85.0,
+          "station_capacity_cost_wan_per_mva": 48.0,
+          "unit_capacities_mva": [
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0
+          ],
+          "allowed_unit_counts": [
+            1,
+            2
+          ],
+          "dc_voltage_cost_factor": 1.0,
+          "dccb_cost_wan_per_feeder": 12.0,
+          "conv_c0": 0.0025,
+          "conv_c1": 0.007,
+          "conv_c2": 0.0038,
+          "lambda_sub_per_yr": 0.05,
+          "t_sub_hours": 1.2,
+          "lambda_line_per_km_yr": 0.035,
+          "t_line_hours": 1.5
+        },
+        {
+          "layer_index": 3,
+          "layer_name": "±1.5kV/±375V 末端DC-DC变换与低压网",
+          "system_type": "DC",
+          "voltage_label": "±375V",
+          "upstream_voltage_kv": 3.0,
+          "calc_voltage_kv": 0.75,
+          "conductor_group": "DC_075kV_LL",
+          "k_rs": 1.25,
+          "eta_feeder": 0.8,
+          "cos_phi": 1.0,
+          "max_voltage_drop_pct": 4.5,
+          "max_feeders_per_station": 10,
+          "max_station_capacity_mva": 3.0,
+          "require_n_minus_1": false,
+          "station_fixed_cost_wan": 18.0,
+          "station_capacity_cost_wan_per_mva": 36.0,
+          "unit_capacities_mva": [
+            0.5,
+            0.8,
+            1.0,
+            1.5
+          ],
+          "allowed_unit_counts": [
+            1,
+            2
+          ],
+          "dc_voltage_cost_factor": 1.0,
+          "dccb_cost_wan_per_feeder": 3.5,
+          "conv_c0": 0.002,
+          "conv_c1": 0.0062,
+          "conv_c2": 0.0032,
+          "lambda_sub_per_yr": 0.05,
+          "t_sub_hours": 1.2,
+          "lambda_line_per_km_yr": 0.04,
+          "t_line_hours": 1.5
+        }
+      ]
+    }
+  ],
+  "terminal_interface": {
+    "ac_bus_dc_load_rectifier_wan_per_mw_yr": 24.5,
+    "dc_bus_ac_load_inverter_wan_per_mw_yr": 15.5,
+    "dc_bus_dc_load_match_factor": 0.0,
+    "dc_bus_dc_load_dcdc_wan_per_mw_yr": 2.2
+  },
+  "inter_zone_defaults": {
+    "kq_inter": 1.15,
+    "max_tie_voltage_drop_pct": 4.0,
+    "eta_tie": 0.7,
+    "max_tie_circuits_before_stepup": 6,
+    "diversity_factor": 0.3,
+    "tau_exchange_hours": 1500.0,
+    "t_emergency_hours": 40.0,
+    "ac_tie_bay_cost_wan": 48.0,
+    "dc_tie_bay_cost_wan": 185.0,
+    "hv_stepup_bay_cost_wan": 260.0,
+    "hv_stepup_line_cost_wan_per_km": 280.0,
+    "hv_stepup_voltage_kv": 110.0,
+    "hv_stepup_i_th_a": 720.0,
+    "hv_stepup_r0_ohm_per_km": 0.045,
+    "hv_stepup_x0_ohm_per_km": 0.115,
+    "mutual_support_ratio": 0.2,
+    "hv_cos_phi": 0.95
+  },
+  "mix_penalty_defaults": {
+    "inventory_holding_rate": 0.12,
+    "spare_ratio_ac": 0.02,
+    "spare_ratio_dc": 0.04,
+    "tool_base_ac_wan": 180.0,
+    "tool_base_dc_wan": 450.0,
+    "mgmt_fixed_ac_wan_yr": 60.0,
+    "mgmt_fixed_dc_wan_yr": 140.0,
+    "extra_om_rate_ac": 0.004,
+    "extra_om_rate_dc": 0.008,
+    "couple_ac_ac_fixed_wan": 220.0,
+    "couple_ac_ac_per_mw_wan": 32.0,
+    "couple_ac_dc_fixed_wan": 600.0,
+    "couple_ac_dc_per_mw_wan": 135.0,
+    "couple_dc_dc_fixed_wan": 420.0,
+    "couple_dc_dc_per_mw_wan": 95.0,
+    "couple_loss_rate": 0.018,
+    "iso_redundancy_theta": 0.65,
+    "iso_avg_sub_unit_cost_wan_per_mw": 65.0,
+    "iso_delta_eens_hours_per_yr": 18.0
+  },
+  "existing_retrofit_defaults": {
+    "transition_dual_equip_wan_per_mw": 42.0,
+    "early_retire_residual_loss_wan_per_mw": 28.0,
+    "retrofit_amortization_years": 15,
+    "ac_20kv_transition_factor": 0.5
+  },
+  "code_aliases": {
+    "C1": "A1",
+    "C2": "B",
+    "C3": "A2",
+    "C4": "A4",
+    "C5": "A5",
+    "C6": "A3",
+    "C9": "B9",
+    "R1": "R2",
+    "R3": "R2",
+    "R4": "H14",
+    "M2": "M1",
+    "M3": "M1",
+    "W1": "W0",
+    "W2": "W0",
+    "T": "S3",
+    "U1": "U11",
+    "U2": "U21",
+    "U3": "U15",
+    "U4": "U22",
+    "E3": "E2",
+    "E4": "E2",
+    "E5": "E9",
+    "E6": "E9",
+    "0701": "R2",
+    "0702": "R2",
+    "0703": "H14",
+    "0704": "R52",
+    "0801": "A1",
+    "0802": "A2",
+    "0803": "A3",
+    "0804": "A4",
+    "0805": "A5",
+    "0806": "A6",
+    "0807": "A7",
+    "0901": "B",
+    "0902": "B2",
+    "0903": "H91",
+    "0904": "B41",
+    "1001": "M1",
+    "1002": "M0",
+    "1101": "W0",
+    "1201": "S2",
+    "1202": "S3",
+    "1203": "S4",
+    "1204": "S41",
+    "1205": "S42",
+    "1301": "U11",
+    "1302": "U12",
+    "1303": "U13",
+    "1304": "U14",
+    "1305": "U15",
+    "1306": "U21",
+    "1307": "U22",
+    "1308": "U31",
+    "1401": "G1",
+    "1402": "G2",
+    "1403": "G3",
+    "15": "H4",
+    "16": "H6",
+    "1701": "E1",
+    "1702": "E1",
+    "18": "E2",
+    "01": "E2",
+    "02": "E2",
+    "03": "E2",
+    "04": "E2",
+    "05": "E2",
+    "20": "E1",
+    "21": "E1",
+    "RB": "BR",
+    "C": "B",
+    "R": "R2",
+    "M": "M1",
+    "W": "W0",
+    "G": "G1",
+    "E": "E2",
+    "S": "S4",
+    "U": "U9",
+    "A": "A1",
+    "A1(A2)": "A2",
+    "A1/A2": "A2",
+    "城市道路": "ROAD"
+  },
+  "hybrid_vsc_defaults": {
+    "upstream_voltage_kv": 10,
+    "calc_voltage_kv": 20,
+    "unit_capacities_mva": [
+      5,
+      10,
+      15,
+      20
+    ],
+    "allowed_unit_counts": [
+      2,
+      3,
+      4
+    ],
+    "k_rs": 1.5,
+    "require_n_minus_1": true,
+    "station_fixed_cost_wan": 420,
+    "station_capacity_cost_wan_per_mva": 50,
+    "dccb_cost_wan_per_feeder": 110,
+    "conv_c0": 0.0026,
+    "conv_c1": 0.0068,
+    "conv_c2": 0.0038,
+    "life_years": 20,
+    "om_rate": 0.028
+  },
+  "hybrid_rules": {
+    "cutoffs": [
+      0.6,
+      0.5,
+      0.4,
+      0.3
+    ],
+    "min_parcel_dc_mw": 0.2,
+    "neighborhood_m": 150,
+    "cluster_m": 50,
+    "min_subnet_mw": 1.5,
+    "min_ac_mw": 1,
+    "small_cluster_dc_mw": 3,
+    "lead_area_fraction": 0.25,
+    "min_area_km2": 0.05,
+    "m1a_max_mw": 80,
+    "m1b_min_mw": 20,
+    "local_tools_factor": 0.35,
+    "g1_barrier_area_m2": 35000
+  },
+  "pv_dc_defaults": {
+    "eta_pv_inverter": 0.96,
+    "eta_ac_rectifier": 0.95,
+    "eta_dc_dcdc": 0.98,
+    "pv_inverter_cost_diff_wan_per_mw_yr": 4.2
+  },
+  "whitebox_defaults": {
+    "scenario_factors": {
+      "conservative": 0.8,
+      "baseline": 1,
+      "optimistic": 1.2
+    },
+    "cooling_ac_share": 0.1,
+    "fire_far_ot_alpha": 0.025,
+    "fire_far_cap": 0.15
+  },
+  "decision_defaults": {
+    "t1_min_penetration": 0.2,
+    "experience_threshold": 0.3,
+    "gray_zone_fraction": 0.05,
+    "breakeven_min_scale": 0.2,
+    "breakeven_max_scale": 1.5
+  },
+  "benchmark": {
+    "project_name": "多中心生态智算新城电压等级序列规划（三片区基准算例）",
+    "zones": [
+      {
+        "zone_id": "cbd",
+        "zone_name": "CBD核心区",
+        "area_km2": 4,
+        "peak_load_mw": 140,
+        "dc_penetration": 0.45,
+        "laying_mode": "cable",
+        "land_cost_factor": 2.5,
+        "reliability_level": "high"
+      },
+      {
+        "zone_id": "aIDC",
+        "zone_name": "智算产业园",
+        "area_km2": 6,
+        "peak_load_mw": 120,
+        "dc_penetration": 0.82,
+        "laying_mode": "cable",
+        "land_cost_factor": 1.2,
+        "reliability_level": "precision"
+      },
+      {
+        "zone_id": "eco",
+        "zone_name": "外围生态区",
+        "area_km2": 40,
+        "peak_load_mw": 80,
+        "dc_penetration": 0.15,
+        "laying_mode": "mixed",
+        "cable_ratio": 0.25,
+        "land_cost_factor": 0.7,
+        "reliability_level": "normal"
+      }
+    ],
+    "zone_links": [
+      {
+        "from_zone_id": "cbd",
+        "to_zone_id": "aIDC",
+        "void_distance_km": 3.5,
+        "mutual_support_ratio": 0.2
+      },
+      {
+        "from_zone_id": "aIDC",
+        "to_zone_id": "eco",
+        "void_distance_km": 6,
+        "mutual_support_ratio": 0.2
+      },
+      {
+        "from_zone_id": "cbd",
+        "to_zone_id": "eco",
+        "void_distance_km": 8,
+        "mutual_support_ratio": 0.15
+      }
+    ]
+  },
+  "prototypes": {
+    "1": {
+      "weights": {
+        "EV": 0.92,
+        "IT": 0.02,
+        "AC": 0.02,
+        "LT": 0.02,
+        "OT": 0.02
+      },
+      "near": {
+        "EV": 0.9489,
+        "IT": 0.3,
+        "AC": 0.0,
+        "LT": 0.05,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.975,
+        "IT": 0.7,
+        "AC": 0.5,
+        "LT": 0.85,
+        "OT": 0.1
+      },
+      "status": "active"
+    },
+    "2": {
+      "weights": {
+        "EV": 0.8,
+        "IT": 0.03,
+        "AC": 0.06,
+        "LT": 0.06,
+        "OT": 0.05
+      },
+      "near": {
+        "EV": 0.9494,
+        "IT": 0.25,
+        "AC": 0.0,
+        "LT": 0.05,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.9719,
+        "IT": 0.65,
+        "AC": 0.45,
+        "LT": 0.8,
+        "OT": 0.12
+      },
+      "status": "active"
+    },
+    "3": {
+      "weights": {
+        "EV": 0.02,
+        "IT": 0.65,
+        "AC": 0.28,
+        "LT": 0.02,
+        "OT": 0.03
+      },
+      "near": {
+        "EV": 0.75,
+        "IT": 0.8554,
+        "AC": 0.1,
+        "LT": 0.05,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.9,
+        "IT": 0.9978,
+        "AC": 0.48,
+        "LT": 0.8,
+        "OT": 0.1
+      },
+      "status": "active"
+    },
+    "4": {
+      "weights": {
+        "EV": 0.0,
+        "IT": 0.55,
+        "AC": 0.25,
+        "LT": 0.08,
+        "OT": 0.12
+      },
+      "near": {
+        "EV": 0.0,
+        "IT": 1.0,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.0,
+        "IT": 1.0,
+        "AC": 0.456,
+        "LT": 0.85,
+        "OT": 0.15
+      },
+      "status": "active"
+    },
+    "5": {
+      "weights": {
+        "EV": 0.5,
+        "IT": 0.05,
+        "AC": 0.15,
+        "LT": 0.15,
+        "OT": 0.15
+      },
+      "near": {
+        "EV": 0.9,
+        "IT": 0.2,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.98,
+        "IT": 0.6,
+        "AC": 0.5333,
+        "LT": 0.85,
+        "OT": 0.15
+      },
+      "status": "active"
+    },
+    "6": {
+      "weights": {
+        "EV": 0.65,
+        "IT": 0.05,
+        "AC": 0.05,
+        "LT": 0.15,
+        "OT": 0.1
+      },
+      "near": {
+        "EV": 0.55,
+        "IT": 0.25,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.9037999999999999,
+        "IT": 0.6,
+        "AC": 0.45,
+        "LT": 0.8,
+        "OT": 0.1
+      },
+      "status": "active"
+    },
+    "7": {
+      "weights": {
+        "EV": 0.35,
+        "IT": 0.02,
+        "AC": 0.03,
+        "LT": 0.05,
+        "OT": 0.55
+      },
+      "near": {
+        "EV": 0.9,
+        "IT": 0.25,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.98,
+        "IT": 0.6,
+        "AC": 0.4,
+        "LT": 0.75,
+        "OT": 0.0464
+      },
+      "status": "active"
+    },
+    "8": {
+      "weights": {
+        "EV": 0.3,
+        "IT": 0.05,
+        "AC": 0.25,
+        "LT": 0.1,
+        "OT": 0.3
+      },
+      "near": {
+        "EV": 0.85,
+        "IT": 0.3,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.95,
+        "IT": 0.7,
+        "AC": 0.54,
+        "LT": 0.75,
+        "OT": 0.1
+      },
+      "status": "active"
+    },
+    "9": {
+      "weights": {
+        "EV": 0.3,
+        "IT": 0.08,
+        "AC": 0.35,
+        "LT": 0.15,
+        "OT": 0.12
+      },
+      "near": {
+        "EV": 0.8,
+        "IT": 0.25,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.9,
+        "IT": 0.7,
+        "AC": 0.4986,
+        "LT": 0.85,
+        "OT": 0.1
+      },
+      "status": "active"
+    },
+    "10": {
+      "weights": {
+        "EV": 0.25,
+        "IT": 0.05,
+        "AC": 0.05,
+        "LT": 0.1,
+        "OT": 0.55
+      },
+      "near": {
+        "EV": 0.86,
+        "IT": 0.3,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.95,
+        "IT": 0.6,
+        "AC": 0.45,
+        "LT": 0.85,
+        "OT": 0.1545
+      },
+      "status": "active"
+    },
+    "11": {
+      "weights": {
+        "EV": 0.12,
+        "IT": 0.3,
+        "AC": 0.3,
+        "LT": 0.13,
+        "OT": 0.15
+      },
+      "near": {
+        "EV": 0.75,
+        "IT": 0.3,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.9,
+        "IT": 0.75,
+        "AC": 0.5017,
+        "LT": 0.8,
+        "OT": 0.15
+      },
+      "status": "active"
+    },
+    "12": {
+      "weights": {
+        "EV": 0.15,
+        "IT": 0.2,
+        "AC": 0.38,
+        "LT": 0.17,
+        "OT": 0.1
+      },
+      "near": {
+        "EV": 0.75,
+        "IT": 0.2875,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.9,
+        "IT": 0.75,
+        "AC": 0.41840000000000005,
+        "LT": 0.8,
+        "OT": 0.1
+      },
+      "status": "active"
+    },
+    "13": {
+      "weights": {
+        "EV": 0.1,
+        "IT": 0.28,
+        "AC": 0.38,
+        "LT": 0.14,
+        "OT": 0.1
+      },
+      "near": {
+        "EV": 0.7,
+        "IT": 0.2857,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.9,
+        "IT": 0.75,
+        "AC": 0.43420000000000003,
+        "LT": 0.75,
+        "OT": 0.1
+      },
+      "status": "active"
+    },
+    "14": {
+      "weights": {
+        "EV": 0.2,
+        "IT": 0.05,
+        "AC": 0.1,
+        "LT": 0.2,
+        "OT": 0.45
+      },
+      "near": {
+        "EV": 0.7,
+        "IT": 0.2,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.85,
+        "IT": 0.5,
+        "AC": 0.4,
+        "LT": 0.8,
+        "OT": 0.1222
+      },
+      "status": "active"
+    },
+    "15": {
+      "weights": {
+        "EV": 0.15,
+        "IT": 0.05,
+        "AC": 0.0,
+        "LT": 0.75,
+        "OT": 0.05
+      },
+      "near": {
+        "EV": 0.7,
+        "IT": 0.25,
+        "AC": 0.0,
+        "LT": 0.0433,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.9,
+        "IT": 0.5,
+        "AC": 0.0,
+        "LT": 0.75,
+        "OT": 0.15
+      },
+      "status": "active"
+    },
+    "16": {
+      "weights": {
+        "EV": 0.1,
+        "IT": 0.22,
+        "AC": 0.42,
+        "LT": 0.16,
+        "OT": 0.1
+      },
+      "near": {
+        "EV": 0.7,
+        "IT": 0.2159,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.85,
+        "IT": 0.6755,
+        "AC": 0.48,
+        "LT": 0.78,
+        "OT": 0.1
+      },
+      "status": "active"
+    },
+    "17": {
+      "weights": {
+        "EV": 0.1,
+        "IT": 0.2,
+        "AC": 0.25,
+        "LT": 0.1,
+        "OT": 0.35
+      },
+      "near": {
+        "EV": 0.7,
+        "IT": 0.25,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.85,
+        "IT": 0.7,
+        "AC": 0.4,
+        "LT": 0.75,
+        "OT": 0.2
+      },
+      "status": "active"
+    },
+    "18": {
+      "weights": {
+        "EV": 0.15,
+        "IT": 0.1,
+        "AC": 0.38,
+        "LT": 0.2,
+        "OT": 0.17
+      },
+      "near": {
+        "EV": 0.6,
+        "IT": 0.2,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.85,
+        "IT": 0.6,
+        "AC": 0.4053,
+        "LT": 0.75,
+        "OT": 0.05
+      },
+      "status": "active"
+    },
+    "19": {
+      "weights": {
+        "EV": 0.12,
+        "IT": 0.1,
+        "AC": 0.43,
+        "LT": 0.2,
+        "OT": 0.15
+      },
+      "near": {
+        "EV": 0.65,
+        "IT": 0.22,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.85,
+        "IT": 0.65,
+        "AC": 0.46049999999999996,
+        "LT": 0.8,
+        "OT": 0.1
+      },
+      "status": "active"
+    },
+    "20": {
+      "weights": {
+        "EV": 0.08,
+        "IT": 0.2,
+        "AC": 0.37,
+        "LT": 0.2,
+        "OT": 0.15
+      },
+      "near": {
+        "EV": 0.7,
+        "IT": 0.22,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.85,
+        "IT": 0.65,
+        "AC": 0.3804,
+        "LT": 0.75,
+        "OT": 0.075
+      },
+      "status": "active"
+    },
+    "21": {
+      "weights": {
+        "EV": 0.08,
+        "IT": 0.15,
+        "AC": 0.37,
+        "LT": 0.15,
+        "OT": 0.25
+      },
+      "near": {
+        "EV": 0.65,
+        "IT": 0.25329999999999997,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.8,
+        "IT": 0.4067,
+        "AC": 0.25,
+        "LT": 0.75,
+        "OT": 0.0
+      },
+      "status": "active"
+    },
+    "22": {
+      "weights": {
+        "EV": 0.1,
+        "IT": 0.08,
+        "AC": 0.42,
+        "LT": 0.18,
+        "OT": 0.22
+      },
+      "near": {
+        "EV": 0.6,
+        "IT": 0.25,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.8,
+        "IT": 0.65,
+        "AC": 0.4,
+        "LT": 0.75,
+        "OT": 0.11359999999999999
+      },
+      "status": "active"
+    },
+    "23": {
+      "weights": {
+        "EV": 0.08,
+        "IT": 0.15,
+        "AC": 0.35,
+        "LT": 0.15,
+        "OT": 0.27
+      },
+      "near": {
+        "EV": 0.6,
+        "IT": 0.2133,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.65,
+        "IT": 0.45,
+        "AC": 0.25,
+        "LT": 0.5,
+        "OT": 0.0667
+      },
+      "status": "active"
+    },
+    "24": {
+      "weights": {
+        "EV": 0.02,
+        "IT": 0.05,
+        "AC": 0.85,
+        "LT": 0.03,
+        "OT": 0.05
+      },
+      "near": {
+        "EV": 0.75,
+        "IT": 0.2,
+        "AC": 0.0412,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.9,
+        "IT": 0.65,
+        "AC": 0.44939999999999997,
+        "LT": 0.75,
+        "OT": 0.1
+      },
+      "status": "active"
+    },
+    "25": {
+      "weights": {
+        "EV": 0.18,
+        "IT": 0.08,
+        "AC": 0.38,
+        "LT": 0.16,
+        "OT": 0.2
+      },
+      "near": {
+        "EV": 0.25,
+        "IT": 0.0625,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.85,
+        "IT": 0.3,
+        "AC": 0.25,
+        "LT": 0.45,
+        "OT": 0.03
+      },
+      "status": "active"
+    },
+    "26": {
+      "weights": {
+        "EV": 0.05,
+        "IT": 0.1,
+        "AC": 0.4,
+        "LT": 0.28,
+        "OT": 0.17
+      },
+      "near": {
+        "EV": 0.25,
+        "IT": 0.275,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.85,
+        "IT": 0.6,
+        "AC": 0.35,
+        "LT": 0.7411,
+        "OT": 0.0
+      },
+      "status": "active"
+    },
+    "27": {
+      "weights": {
+        "EV": 0.05,
+        "IT": 0.05,
+        "AC": 0.05,
+        "LT": 0.05,
+        "OT": 0.8
+      },
+      "near": {
+        "EV": 0.6,
+        "IT": 0.2,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.85,
+        "IT": 0.6,
+        "AC": 0.4,
+        "LT": 0.75,
+        "OT": 0.1
+      },
+      "status": "active"
+    },
+    "28": {
+      "weights": {
+        "EV": 0.12,
+        "IT": 0.05,
+        "AC": 0.38,
+        "LT": 0.18,
+        "OT": 0.27
+      },
+      "near": {
+        "EV": 0.15,
+        "IT": 0.04,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.65,
+        "IT": 0.3,
+        "AC": 0.1734,
+        "LT": 0.35,
+        "OT": 0.03
+      },
+      "status": "active"
+    },
+    "29": {
+      "weights": {
+        "EV": 0.0,
+        "IT": 0.0,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 1.0
+      },
+      "near": {
+        "EV": 0.0,
+        "IT": 0.0,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.0,
+        "IT": 0.0,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "status": "excluded"
+    },
+    "30": {
+      "weights": {
+        "EV": 0.0,
+        "IT": 0.0,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 1.0
+      },
+      "near": {
+        "EV": 0.0,
+        "IT": 0.0,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.0,
+        "IT": 0.0,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "status": "zero"
+    },
+    "31": {
+      "weights": {
+        "EV": 0.0,
+        "IT": 0.0,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 1.0
+      },
+      "near": {
+        "EV": 0.0,
+        "IT": 0.0,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "far": {
+        "EV": 0.0,
+        "IT": 0.0,
+        "AC": 0.0,
+        "LT": 0.0,
+        "OT": 0.0
+      },
+      "status": "pending"
+    }
+  },
+  "landuses": {
+    "B42": {
+      "name": "充电站用地",
+      "prototype": "1",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.4,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "快充/超充场站专项核定",
+      "density": {
+        "v8_high_intensity": 45.0,
+        "gb50293_ev_adjusted": 45,
+        "gb50293_raw": 45.0
+      }
+    },
+    "S4": {
+      "name": "公共交通场站用地",
+      "prototype": "2",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.1,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "0.15-0.3 (电动公交充换电取8-18)",
+      "density": {
+        "v8_high_intensity": 10.0,
+        "gb50293_ev_adjusted": 10,
+        "gb50293_raw": 0.22499999999999998
+      }
+    },
+    "S41": {
+      "name": "公共交通场站用地",
+      "prototype": "2",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.1,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "0.15-0.3 (电动公交充换电取8-18)",
+      "density": {
+        "v8_high_intensity": 10.0,
+        "gb50293_ev_adjusted": 10,
+        "gb50293_raw": 0.22499999999999998
+      }
+    },
+    "U15": {
+      "name": "通信用地",
+      "prototype": "3",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.2,
+      "reliability_level": "precision",
+      "laying_mode": "cable",
+      "gb_reference": "通信机房/边缘算力节点",
+      "density": {
+        "v8_high_intensity": 25.0,
+        "gb50293_ev_adjusted": 25,
+        "gb50293_raw": 25.0
+      }
+    },
+    "S2": {
+      "name": "城市轨道交通用地",
+      "prototype": "4",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.2,
+      "reliability_level": "precision",
+      "laying_mode": "cable",
+      "gb_reference": "轨道牵引与站点专项",
+      "density": {
+        "v8_high_intensity": 12.0,
+        "gb50293_ev_adjusted": 12,
+        "gb50293_raw": 12.0
+      }
+    },
+    "B41": {
+      "name": "加油加气用地",
+      "prototype": "5",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.3,
+      "reliability_level": "normal",
+      "laying_mode": "cable",
+      "gb_reference": "2.0-8.0",
+      "density": {
+        "v8_high_intensity": 6.0,
+        "gb50293_ev_adjusted": 5.0,
+        "gb50293_raw": 5.0
+      }
+    },
+    "S42": {
+      "name": "社会停车场用地",
+      "prototype": "6",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.1,
+      "reliability_level": "normal",
+      "laying_mode": "cable",
+      "gb_reference": "0.15-0.3 (配建充电桩取4-10)",
+      "density": {
+        "v8_high_intensity": 6.0,
+        "gb50293_ev_adjusted": 6,
+        "gb50293_raw": 0.22499999999999998
+      }
+    },
+    "U22": {
+      "name": "环卫用地",
+      "prototype": "7",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.8,
+      "reliability_level": "normal",
+      "laying_mode": "cable",
+      "gb_reference": "市政环卫场站",
+      "density": {
+        "v8_high_intensity": 3.5,
+        "gb50293_ev_adjusted": 3.5,
+        "gb50293_raw": 3.5
+      }
+    },
+    "W0": {
+      "name": "物流用地",
+      "prototype": "8",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.9,
+      "reliability_level": "normal",
+      "laying_mode": "cable",
+      "gb_reference": "0.2-1.0 (智能冷链物流取3-8)",
+      "density": {
+        "v8_high_intensity": 5.0,
+        "gb50293_ev_adjusted": 0.6,
+        "gb50293_raw": 0.6
+      }
+    },
+    "S3": {
+      "name": "综合交通枢纽用地",
+      "prototype": "9",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.5,
+      "reliability_level": "precision",
+      "laying_mode": "cable",
+      "gb_reference": "枢纽+光储充一体化参考",
+      "density": {
+        "v8_high_intensity": 20.0,
+        "gb50293_ev_adjusted": 20,
+        "gb50293_raw": 20.0
+      }
+    },
+    "H23": {
+      "name": "港口用地",
+      "prototype": "10",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.9,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "含岸电与装卸专项",
+      "density": {
+        "v8_high_intensity": 10.0,
+        "gb50293_ev_adjusted": 10.0,
+        "gb50293_raw": 10.0
+      }
+    },
+    "M0": {
+      "name": "新型产业用地",
+      "prototype": "11",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.2,
+      "reliability_level": "precision",
+      "laying_mode": "cable",
+      "gb_reference": "2.0-8.0 (智算/高新园区取18-35)",
+      "density": {
+        "v8_high_intensity": 24.0,
+        "gb50293_ev_adjusted": 5.0,
+        "gb50293_raw": 5.0
+      }
+    },
+    "H93": {
+      "name": "口岸设施用地",
+      "prototype": "12",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": true,
+      "land_cost_factor": 1.5,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "口岸联检大楼参考",
+      "density": {
+        "v8_high_intensity": 18.0,
+        "gb50293_ev_adjusted": 18.0,
+        "gb50293_raw": 18.0
+      }
+    },
+    "A36": {
+      "name": "科研用地",
+      "prototype": "13",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.3,
+      "reliability_level": "precision",
+      "laying_mode": "cable",
+      "gb_reference": "3.0-8.0 (科创实验园区取18-30)",
+      "density": {
+        "v8_high_intensity": 22.0,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "S9": {
+      "name": "其它交通设施用地",
+      "prototype": "14",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.0,
+      "reliability_level": "normal",
+      "laying_mode": "cable",
+      "gb_reference": "0.15-0.3",
+      "density": {
+        "v8_high_intensity": 2.0,
+        "gb50293_ev_adjusted": 0.22499999999999998,
+        "gb50293_raw": 0.22499999999999998
+      }
+    },
+    "G1": {
+      "name": "公园绿地",
+      "prototype": "15",
+      "status": "active",
+      "low_load_base_warning": true,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.6,
+      "reliability_level": "normal",
+      "laying_mode": "cable",
+      "gb_reference": "0.1-0.3 (计为空洞隔断)",
+      "density": {
+        "v8_high_intensity": 0.2,
+        "gb50293_ev_adjusted": 0.2,
+        "gb50293_raw": 0.2
+      }
+    },
+    "G3": {
+      "name": "广场用地",
+      "prototype": "15",
+      "status": "active",
+      "low_load_base_warning": true,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.0,
+      "reliability_level": "normal",
+      "laying_mode": "cable",
+      "gb_reference": "0.1-0.3 (景观照明与地下停车)",
+      "density": {
+        "v8_high_intensity": 1.5,
+        "gb50293_ev_adjusted": 0.2,
+        "gb50293_raw": 0.2
+      }
+    },
+    "ROAD": {
+      "name": "城市道路",
+      "prototype": "15",
+      "status": "active",
+      "low_load_base_warning": true,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1,
+      "reliability_level": "normal",
+      "laying_mode": "cable",
+      "gb_reference": "0.1-0.3",
+      "density": {
+        "v8_high_intensity": 0.2,
+        "gb50293_ev_adjusted": 0.2,
+        "gb50293_raw": 0.2
+      }
+    },
+    "B2": {
+      "name": "商务用地",
+      "prototype": "16",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": true,
+      "land_cost_factor": 2.5,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "4.0-12.0 (高层CBD取30-70)",
+      "density": {
+        "v8_high_intensity": 38.0,
+        "gb50293_ev_adjusted": 8.0,
+        "gb50293_raw": 8.0
+      }
+    },
+    "A1": {
+      "name": "行政办公用地",
+      "prototype": "16",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": true,
+      "land_cost_factor": 1.5,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "3.0-8.0 (高层政务取12-25)",
+      "density": {
+        "v8_high_intensity": 16.0,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "M1": {
+      "name": "一类工业用地",
+      "prototype": "17",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.0,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "2.0-8.0 (集约厂房取8-18)",
+      "density": {
+        "v8_high_intensity": 12.0,
+        "gb50293_ev_adjusted": 5.0,
+        "gb50293_raw": 5.0
+      }
+    },
+    "R52": {
+      "name": "二级邻里中心用地",
+      "prototype": "18",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.6,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "3.0-8.0 (公服复合区取18-28)",
+      "density": {
+        "v8_high_intensity": 22.0,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "B": {
+      "name": "商业服务业设施用地",
+      "prototype": "19",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": true,
+      "land_cost_factor": 2.2,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "4.0-12.0 (核心CBD取25-60)",
+      "density": {
+        "v8_high_intensity": 32.0,
+        "gb50293_ev_adjusted": 8.0,
+        "gb50293_raw": 8.0
+      }
+    },
+    "B1": {
+      "name": "商业用地",
+      "prototype": "19",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": true,
+      "land_cost_factor": 2.3,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "4.0-12.0 (高密度商办取30-60)",
+      "density": {
+        "v8_high_intensity": 35.0,
+        "gb50293_ev_adjusted": 8.0,
+        "gb50293_raw": 8.0
+      }
+    },
+    "A2": {
+      "name": "文化设施用地",
+      "prototype": "19",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.4,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "3.0-8.0",
+      "density": {
+        "v8_high_intensity": 14.0,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "A4": {
+      "name": "体育用地",
+      "prototype": "19",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.1,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "3.0-8.0",
+      "density": {
+        "v8_high_intensity": 10.0,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "H91": {
+      "name": "区域娱乐康体用地",
+      "prototype": "19",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.2,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "文旅主题园区参考",
+      "density": {
+        "v8_high_intensity": 12.0,
+        "gb50293_ev_adjusted": 12.0,
+        "gb50293_raw": 12.0
+      }
+    },
+    "B9": {
+      "name": "其它服务设施用地",
+      "prototype": "19",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.6,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "4.0-12.0",
+      "density": {
+        "v8_high_intensity": 18.0,
+        "gb50293_ev_adjusted": 8.0,
+        "gb50293_raw": 8.0
+      }
+    },
+    "A3": {
+      "name": "教育科研用地",
+      "prototype": "20",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.2,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "3.0-8.0",
+      "density": {
+        "v8_high_intensity": 12.0,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "A31": {
+      "name": "高等院校用地",
+      "prototype": "20",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.1,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "3.0-8.0",
+      "density": {
+        "v8_high_intensity": 10.0,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "A5": {
+      "name": "医疗卫生用地",
+      "prototype": "21",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.4,
+      "reliability_level": "precision",
+      "laying_mode": "cable",
+      "gb_reference": "3.0-8.0 (三甲医院取15-28)",
+      "density": {
+        "v8_high_intensity": 20.0,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "B6": {
+      "name": "旅馆业用地",
+      "prototype": "22",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": true,
+      "land_cost_factor": 1.9,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "4.0-12.0 (星级酒店取20-35)",
+      "density": {
+        "v8_high_intensity": 24.0,
+        "gb50293_ev_adjusted": 8.0,
+        "gb50293_raw": 8.0
+      }
+    },
+    "H4": {
+      "name": "特殊用地",
+      "prototype": "23",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.8,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "特殊设施",
+      "density": {
+        "v8_high_intensity": 3.0,
+        "gb50293_ev_adjusted": 3.0,
+        "gb50293_raw": 3.0
+      }
+    },
+    "U14": {
+      "name": "供冷及供热用地",
+      "prototype": "24",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.0,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "区域集中供冷站估算",
+      "density": {
+        "v8_high_intensity": 18.0,
+        "gb50293_ev_adjusted": 18,
+        "gb50293_raw": 18.0
+      }
+    },
+    "R2": {
+      "name": "二类居住用地",
+      "prototype": "25",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.6,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "1.0-4.0 (高强度高层区取15-30)",
+      "density": {
+        "v8_high_intensity": 18.0,
+        "gb50293_ev_adjusted": 2.5,
+        "gb50293_raw": 2.5
+      }
+    },
+    "A32": {
+      "name": "高级中学用地",
+      "prototype": "26",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.2,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "3.0-8.0",
+      "density": {
+        "v8_high_intensity": 8.0,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "A33": {
+      "name": "初级中学用地",
+      "prototype": "26",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.2,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "3.0-8.0",
+      "density": {
+        "v8_high_intensity": 8.0,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "A34": {
+      "name": "小学用地",
+      "prototype": "26",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.2,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "3.0-8.0",
+      "density": {
+        "v8_high_intensity": 7.5,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "R53": {
+      "name": "幼托用地",
+      "prototype": "26",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.3,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "3.0-8.0",
+      "density": {
+        "v8_high_intensity": 8.0,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "A6": {
+      "name": "社会福利用地",
+      "prototype": "26",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.2,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "3.0-8.0",
+      "density": {
+        "v8_high_intensity": 8.0,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "U11": {
+      "name": "供水用地",
+      "prototype": "27",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.9,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "市政场站估算",
+      "density": {
+        "v8_high_intensity": 6.0,
+        "gb50293_ev_adjusted": 6.0,
+        "gb50293_raw": 6.0
+      }
+    },
+    "U13": {
+      "name": "供燃气用地",
+      "prototype": "27",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.9,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "市政场站估算",
+      "density": {
+        "v8_high_intensity": 3.0,
+        "gb50293_ev_adjusted": 3.0,
+        "gb50293_raw": 3.0
+      }
+    },
+    "U21": {
+      "name": "排水用地",
+      "prototype": "27",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.8,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "污水泵站估算",
+      "density": {
+        "v8_high_intensity": 4.0,
+        "gb50293_ev_adjusted": 4.0,
+        "gb50293_raw": 4.0
+      }
+    },
+    "U31": {
+      "name": "消防用地",
+      "prototype": "27",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.0,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "公共安全场站",
+      "density": {
+        "v8_high_intensity": 5.0,
+        "gb50293_ev_adjusted": 5.0,
+        "gb50293_raw": 5.0
+      }
+    },
+    "U9": {
+      "name": "其它公用设施用地",
+      "prototype": "27",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.9,
+      "reliability_level": "normal",
+      "laying_mode": "cable",
+      "gb_reference": "市政场站估算",
+      "density": {
+        "v8_high_intensity": 4.0,
+        "gb50293_ev_adjusted": 4.0,
+        "gb50293_raw": 4.0
+      }
+    },
+    "H3": {
+      "name": "区域公用设施用地",
+      "prototype": "27",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.9,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "区域市政设施",
+      "density": {
+        "v8_high_intensity": 6.0,
+        "gb50293_ev_adjusted": 6.0,
+        "gb50293_raw": 6.0
+      }
+    },
+    "H14": {
+      "name": "村庄建设用地",
+      "prototype": "28",
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.8,
+      "reliability_level": "normal",
+      "laying_mode": "mixed",
+      "gb_reference": "1.0-4.0",
+      "density": {
+        "v8_high_intensity": 4.5,
+        "gb50293_ev_adjusted": 2.5,
+        "gb50293_raw": 2.5
+      }
+    },
+    "U12": {
+      "name": "供电用地",
+      "prototype": "29",
+      "status": "excluded",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.0,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "gb_reference": "站用负荷",
+      "density": {
+        "v8_high_intensity": 0.5,
+        "gb50293_ev_adjusted": 0,
+        "gb50293_raw": 0
+      }
+    },
+    "G2": {
+      "name": "防护绿地",
+      "prototype": "30",
+      "status": "zero",
+      "low_load_base_warning": false,
+      "is_void_barrier": true,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.5,
+      "reliability_level": "normal",
+      "laying_mode": "cable",
+      "gb_reference": "0.1-0.3 (计为空洞隔断)",
+      "density": {
+        "v8_high_intensity": 0.1,
+        "gb50293_ev_adjusted": 0,
+        "gb50293_raw": 0
+      }
+    },
+    "A7": {
+      "name": "文物古迹用地",
+      "prototype": "30",
+      "status": "zero",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.0,
+      "reliability_level": "normal",
+      "laying_mode": "cable",
+      "gb_reference": "1.0-3.0",
+      "density": {
+        "v8_high_intensity": 2.0,
+        "gb50293_ev_adjusted": 0,
+        "gb50293_raw": 0
+      }
+    },
+    "E1": {
+      "name": "海域/陆地水域",
+      "prototype": "30",
+      "status": "zero",
+      "low_load_base_warning": false,
+      "is_void_barrier": true,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.5,
+      "reliability_level": "normal",
+      "laying_mode": "cable",
+      "gb_reference": "0 (物理空洞剔除)",
+      "density": {
+        "v8_high_intensity": 0.0,
+        "gb50293_ev_adjusted": 0,
+        "gb50293_raw": 0
+      }
+    },
+    "E2": {
+      "name": "农林用地",
+      "prototype": "30",
+      "status": "zero",
+      "low_load_base_warning": false,
+      "is_void_barrier": true,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.5,
+      "reliability_level": "normal",
+      "laying_mode": "mixed",
+      "gb_reference": "0 (物理空洞剔除)",
+      "density": {
+        "v8_high_intensity": 0.0,
+        "gb50293_ev_adjusted": 0,
+        "gb50293_raw": 0
+      }
+    },
+    "E9": {
+      "name": "其它非建设用地",
+      "prototype": "30",
+      "status": "zero",
+      "low_load_base_warning": false,
+      "is_void_barrier": true,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.5,
+      "reliability_level": "normal",
+      "laying_mode": "mixed",
+      "gb_reference": "0 (物理空洞剔除)",
+      "density": {
+        "v8_high_intensity": 0.0,
+        "gb50293_ev_adjusted": 0,
+        "gb50293_raw": 0
+      }
+    },
+    "H6": {
+      "name": "发展备用用地",
+      "prototype": "31",
+      "status": "pending",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 0.8,
+      "reliability_level": "normal",
+      "laying_mode": "mixed",
+      "gb_reference": "远景预留按低中强度估算",
+      "density": {
+        "v8_high_intensity": 5.0,
+        "gb50293_ev_adjusted": 5.0,
+        "gb50293_raw": 5.0
+      }
+    },
+    "S41+S42": {
+      "name": "公交场站＋社会停车场",
+      "parts": {
+        "S41": 0.5,
+        "S42": 0.5
+      },
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.1,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "density": {
+        "v8_high_intensity": 8.0,
+        "gb50293_ev_adjusted": 8.0,
+        "gb50293_raw": 0.22499999999999998
+      }
+    },
+    "R52+S41": {
+      "name": "二级邻里中心＋公交场站",
+      "parts": {
+        "R52": 0.5,
+        "S41": 0.5
+      },
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.35,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "density": {
+        "v8_high_intensity": 16.0,
+        "gb50293_ev_adjusted": 7.75,
+        "gb50293_raw": 2.8625
+      }
+    },
+    "B+S42+U15": {
+      "name": "商业服务业＋停车场＋通信",
+      "parts": {
+        "B": 0.45,
+        "S42": 0.25,
+        "U15": 0.3
+      },
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.625,
+      "reliability_level": "precision",
+      "laying_mode": "cable",
+      "density": {
+        "v8_high_intensity": 23.4,
+        "gb50293_ev_adjusted": 12.6,
+        "gb50293_raw": 11.15625
+      }
+    },
+    "B1+B6+R2+B2+H93": {
+      "name": "商旅居办口岸综合体",
+      "parts": {
+        "B1": 0.2,
+        "B6": 0.15,
+        "R2": 0.2,
+        "B2": 0.25,
+        "H93": 0.2
+      },
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.99,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "density": {
+        "v8_high_intensity": 27.3,
+        "gb50293_ev_adjusted": 8.9,
+        "gb50293_raw": 8.9
+      }
+    },
+    "B1+B6": {
+      "name": "商业＋旅馆业",
+      "parts": {
+        "B1": 0.6,
+        "B6": 0.4
+      },
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 2.1399999999999997,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "density": {
+        "v8_high_intensity": 30.6,
+        "gb50293_ev_adjusted": 8.0,
+        "gb50293_raw": 8.0
+      }
+    },
+    "A4+B6": {
+      "name": "体育＋旅馆业",
+      "parts": {
+        "A4": 0.5,
+        "B6": 0.5
+      },
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.5,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "density": {
+        "v8_high_intensity": 17.0,
+        "gb50293_ev_adjusted": 6.75,
+        "gb50293_raw": 6.75
+      }
+    },
+    "BR": {
+      "name": "商住混合用地",
+      "parts": {
+        "B1": 0.35,
+        "R2": 0.65
+      },
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.9,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "density": {
+        "v8_high_intensity": 26.5,
+        "gb50293_ev_adjusted": 4.425,
+        "gb50293_raw": 5.25
+      }
+    },
+    "A33+A34": {
+      "name": "初级中学＋小学",
+      "parts": {
+        "A33": 0.5,
+        "A34": 0.5
+      },
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.2,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "density": {
+        "v8_high_intensity": 7.75,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    },
+    "A34+R53": {
+      "name": "小学＋幼托",
+      "parts": {
+        "A34": 0.5,
+        "R53": 0.5
+      },
+      "status": "active",
+      "low_load_base_warning": false,
+      "is_void_barrier": false,
+      "cooling_eligible": false,
+      "land_cost_factor": 1.25,
+      "reliability_level": "high",
+      "laying_mode": "cable",
+      "density": {
+        "v8_high_intensity": 7.75,
+        "gb50293_ev_adjusted": 5.5,
+        "gb50293_raw": 5.5
+      }
+    }
+  },
+  "mixed_groups": {
+    "1": [
+      "S41+S42"
+    ],
+    "2": [
+      "R52+S41"
+    ],
+    "3": [
+      "B+S42+U15"
+    ],
+    "4": [
+      "B1+B6+R2+B2+H93"
+    ],
+    "5": [
+      "B1+B6"
+    ],
+    "6": [
+      "A4+B6"
+    ],
+    "7": [
+      "BR"
+    ],
+    "8": [
+      "A33+A34",
+      "A34+R53"
+    ]
+  }
+}
