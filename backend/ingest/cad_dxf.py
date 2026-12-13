@@ -243,13 +243,23 @@ def _preview(cad):
     stream = BytesIO()
     image.save(stream, format="PNG")
     counts = Counter(p.code for p in cad.parcels)
+    corners = [
+        list(cad.frame.to_geo(Point(west + (x - pad) * scale, north - (y - pad) * scale)).coords[0])
+        for x, y in ((0, 0), (width, 0), (width, height), (0, height))
+    ]
     return {
         "width_px": width, "height_px": height, "preview_base64": base64.b64encode(stream.getvalue()).decode("ascii"),
         "scale": {"m_per_pixel": scale, "source": "cad_coordinates", "needs_scale_confirm": False},
         "legend": [{"land_code": code, "land_name": kb.landuses[code].name, "parcel_count": count}
                    for code, count in sorted(counts.items())],
         "legend_stats": {"total": len(counts), "classified": len(counts)},
+        "registration": {"corners": corners, "position_source": "cad_coordinates"},
     }
+
+
+def preflight_dxf(data, filename, *, anchor=DEFAULT_ANCHOR, epsg=None):
+    cad = parse_cad(data, Path(filename).suffix, anchor, input_epsg=epsg)
+    return {**_preview(cad), "coordinate_system": cad.coordinate_system, "warnings": cad.warnings}
 
 
 def analyze_dxf(data, filename, *, anchor=DEFAULT_ANCHOR, epsg=None, config=None):

@@ -880,6 +880,7 @@ class MultiZoneComparisonResult(BaseModel):
     zones: dict[str, SingleZoneResult]
     links: list[ZoneLinkSpec]
     unified_rankings: list[NetworkPlanResult]
+    unified_rankings_by_perspective: dict[Perspective, list[NetworkPlanResult]] = Field(default_factory=dict)
     best_unified: dict[Perspective, NetworkPlanResult | None]
     best_partitioned: dict[Perspective, NetworkPlanResult | None]
     recommended_mode: dict[Perspective, Literal["unified", "partitioned"] | None]

@@ -291,7 +291,7 @@ def evaluate_horizon(request, horizon, kb=None):
         )
     return MultiZoneComparisonResult(
         horizon=horizon, perspective=request.perspective, zones=zone_results, links=links,
-        unified_rankings=unified_by_p[request.perspective], best_unified=best_unified,
+        unified_rankings=unified_by_p[request.perspective], unified_rankings_by_perspective=unified_by_p, best_unified=best_unified,
         best_partitioned=best_partitioned, recommended_mode=recommended, decisions=decisions,
         total_area_km2=area, total_load_mw=demand, dc_penetration=min(1, penetration), unassigned_parcels=unassigned,
     )

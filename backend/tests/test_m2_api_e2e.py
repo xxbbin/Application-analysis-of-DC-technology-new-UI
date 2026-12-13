@@ -193,6 +193,15 @@ class M2APITests(unittest.TestCase):
         result = self.body(self.client.post("/api/evaluate", json=benchmark))
         self.assert_result(result)
         self.assertEqual(len(result["near"]["zones"]), 3)
+        for horizon in ("near", "far"):
+            period = result[horizon]
+            ranks = period["unified_rankings_by_perspective"]
+            self.assertEqual(ranks[result["perspective"]], period["unified_rankings"])
+            self.assertEqual(ranks.keys(), period["best_unified"].keys())
+            for perspective, plans in ranks.items():
+                costs = [plan["costs"][perspective] for plan in plans]
+                self.assertEqual(costs, sorted(costs))
+                self.assertEqual(plans[0] if plans else None, period["best_unified"][perspective])
         first = benchmark["zones"][0]["zone_id"]
         response = self.body(self.client.post("/api/sensitivity", json={
             "planning_request": benchmark, "zone_id": first,
@@ -267,9 +276,16 @@ class M2APITests(unittest.TestCase):
         space.add_lwpolyline([(0, 0), (500, 0), (0, 500)], dxfattribs={"layer": "R2"})
         stream = StringIO()
         doc.write(stream)
-        validated = self.body(self.client.post("/api/ingest/plan/dxf", files={
+        files = {
             "file": ("zoning.dxf", stream.getvalue().encode(doc.output_encoding), "application/dxf"),
-        }))
+        }
+        preflight = self.body(self.client.post("/api/ingest/plan/preflight", files=files))
+        validated = self.body(self.client.post("/api/ingest/plan/dxf", files=files))
+        self.assertEqual(preflight["scale"]["source"], "cad_coordinates")
+        self.assertEqual(preflight["legend_stats"], validated["legend_stats"])
+        self.assertEqual(preflight["registration"], validated["registration"])
+        self.assertEqual(len(preflight["registration"]["corners"]), 4)
+        self.assertNotIn("planning_request", preflight)
         self.assertEqual(validated["coordinate_system"], "local_metric")
         self.assertEqual(validated["stats"]["parcel_count"], 2)
         self.assertEqual(validated["legend_stats"]["classified"], 2)

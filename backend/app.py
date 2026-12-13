@@ -25,10 +25,10 @@ from .core.whitebox_load import prepare_zones
 from .export.docx_report import export_docx
 from .export.excel_export import export_excel
 from .export.geojson_export import export_geojson
-from .ingest.cad_dxf import analyze_dxf
+from .ingest.cad_dxf import analyze_dxf, preflight_dxf
 from .ingest.geo_transform import DEFAULT_ANCHOR
 from .ingest.llm_vision import VisionConfig, VisionError, classify_legend, probe
-from .ingest.plan_parser import PlanOptions, analyze, plan_metadata, preflight
+from .ingest.plan_parser import PlanOptions, Registration, analyze, plan_metadata, preflight
 from .ingest.platform_adapter import demo_platform_package, platform_preview, to_planning_request, validate_geometry
 from .ingest.tianditu_proxy import router as tianditu_router
 
@@ -101,6 +101,7 @@ def spec():
          "modes": ["M1-a", "M1-b"], "requires_parcels": True},
     ]
     payload["platform_demo"] = demo_platform_package()
+    payload["plan_defaults"] = {"anchor": DEFAULT_ANCHOR, "opacity": Registration.model_fields["opacity"].default}
     return payload
 
 
@@ -133,9 +134,18 @@ def _preflight(data, filename):
     return preflight(data, filename)
 
 
+class DxfOptions(BaseModel):
+    anchor: XY = DEFAULT_ANCHOR
+    epsg: int | None = None
+    config: dict = Field(default_factory=dict)
+
+
 @app.post("/api/ingest/plan/preflight")
-async def plan_preflight(file: UploadFile = File()):
+async def plan_preflight(file: UploadFile = File(), options: str = Form("{}")):
     data, filename = await _upload(file)
+    if Path(filename).suffix.lower() == ".dxf":
+        config = DxfOptions.model_validate_json(options)
+        return await run_in_threadpool(preflight_dxf, data, filename, anchor=config.anchor, epsg=config.epsg)
     return await run_in_threadpool(lambda: plan_metadata(_preflight(data, filename)))
 
 
@@ -144,12 +154,6 @@ async def plan_analyze(file: UploadFile = File(), options: str = Form("{}")):
     config = PlanOptions.model_validate_json(options)
     data, filename = await _upload(file)
     return await run_in_threadpool(lambda: analyze(_preflight(data, filename), config))
-
-
-class DxfOptions(BaseModel):
-    anchor: XY = DEFAULT_ANCHOR
-    epsg: int | None = None
-    config: dict = Field(default_factory=dict)
 
 
 @app.post("/api/ingest/plan/dxf")
