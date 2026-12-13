@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+node_modules/
+frontend/dist/
+frontend/.env.local
+.codex_logs/
+*.tmp
+.DS_Store
