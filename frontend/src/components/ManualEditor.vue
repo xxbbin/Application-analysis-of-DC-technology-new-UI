@@ -1,18 +1,16 @@
-<script setup lang="ts">
-import { onMounted, ref } from 'vue'
+﻿<script setup lang="ts">
+import { ref } from 'vue'
 import { manualValue, removeZone, snapshot } from '../state'
 import { horizons } from '../presentation'
 import type { Horizon, PlanningRequest, Zone } from '../types'
 
 const props = defineProps<{ benchmark: PlanningRequest; initial?: PlanningRequest; support: number }>()
-const emit = defineEmits<{ ready: [PlanningRequest]; close: [] }>()
-const dialog = ref<HTMLDialogElement>()
+const emit = defineEmits<{ ready: [PlanningRequest] }>()
 const request = ref(snapshot(props.initial ?? props.benchmark))
 const error = ref('')
 const columnNames = ['近期', '远期']
 let id = 1
 
-onMounted(() => dialog.value?.showModal())
 function addZone() {
   const zones = request.value.zones ??= []
   while (zones.some(zone => zone.zone_id === 'zone-' + id)) id++
@@ -46,10 +44,8 @@ function send() {
 </script>
 
 <template>
-  <dialog ref="dialog" class="dialog wide-dialog" @cancel.prevent="emit('close')">
-    <header class="panel-heading"><div><h2>手工片区参数</h2><p>输入已考虑同时性的片区峰荷，单位为 MW。</p></div>
-      <button aria-label="关闭" @click="emit('close')">关闭</button></header>
     <form class="dialog-body stack" @submit.prevent="send">
+      <p class="muted">录入已考虑同时性的片区峰荷。</p>
       <div class="inline-form">
         <label>项目名称<input v-model.trim="request.project_name" required /></label>
         <button type="button" @click="request = snapshot(benchmark); error = ''">恢复三片区基准</button>
@@ -57,7 +53,7 @@ function send() {
       </div>
       <div class="table-wrap">
         <table class="form-table">
-          <thead><tr><th>片区名称</th><th>面积 km²</th><th v-for="period in columnNames" :key="period" colspan="2">{{ period }} 峰荷 / λ%</th>
+          <thead><tr><th>片区名称</th><th>面积 km²</th><th v-for="period in columnNames" :key="period" colspan="2">{{ period }} 峰荷 MW / 直流占比 %</th>
             <th>地价系数</th><th>敷设 / 电缆占比</th><th>可靠性</th><th>性质</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="zone in request.zones" :key="zone.zone_id">
@@ -97,5 +93,4 @@ function send() {
       <p v-if="error" class="notice error" role="alert">{{ error }}</p>
       <div class="dialog-actions"><button class="primary">应用片区并研判</button></div>
     </form>
-  </dialog>
 </template>

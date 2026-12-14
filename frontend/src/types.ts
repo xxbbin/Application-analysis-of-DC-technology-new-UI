@@ -5,7 +5,8 @@ export type Perspective = 'social_total_wan_yr' | 'utility_with_rel_wan_yr' | 'u
 export type Tier = 'T0' | 'T1' | 'T2' | 'T3'
 export type Nature = 'new' | 'existing'
 export type Laying = 'cable' | 'overhead' | 'mixed'
-export type ViewMode = 'parcels' | 'heat' | 'tiers' | 'hybrid' | 'charts'
+export type ViewMode = 'recommendation' | 'heat' | 'parcels'
+export type HybridMode = 'shared_110kv' | 'dedicated_110kv'
 export type Settings = {
   perspective?: Perspective
   density_preset?: 'v8_high_intensity' | 'gb50293_ev_adjusted' | 'gb50293_raw'
@@ -96,7 +97,7 @@ export interface Parcel {
 export interface Decision {
   tier: Tier | null
   best_sequence_id: string | null
-  hybrid_mode: 'M1-a' | 'M1-b' | null
+  hybrid_mode: HybridMode | null
   is_gray_zone: boolean
   dc_advantage_pct: number | null
   industry_threshold_conflict: boolean
@@ -122,32 +123,79 @@ export interface Layer {
   station_groups: { station_count: number; unit_count_per_station: number; unit_capacity_mva: number }[]
   traces: Trace[]; audits: Audit[]
 }
-export interface DistanceEdge { kind: 'mst' | 'lead'; coordinates_lonlat: [XY, XY]; distance_m: number }
+export interface DistanceEdge {
+  from_id: string; to_id: string; kind: 'mst' | 'lead' | 'inter_zone'
+  coordinates_m: [XY, XY]; coordinates_lonlat: [XY, XY]; distance_m: number
+}
 export interface Hybrid {
-  mode: 'M1-a' | 'M1-b'
+  mode: HybridMode
+  ac_backbone_sequence_id: string
   cutoff: number
   dc_parcel_ids: string[]
   ac_parcel_ids: string[]
+  cluster_parcel_ids: string[][]
   p_dc_sub_mw: number
   p_ac_sub_mw: number
   a_dc_km2: number
-  lambda_dc_sub: number
+  a_ac_km2: number
+  lambda_dc_sub: 1
+  lambda_ac_sub: number
+  hub_coordinates_m: XY
   hub_coordinates_lonlat: XY
+  projection_origin_lonlat: XY
   mst_edges: DistanceEdge[]
   lead_edge: DistanceEdge | null
   l_mst_km: number
   l_lead_km: number
-  p_ac_10kv: number
-  p_dc_10kv: number | null
-  p_station_total: number
+  p_dc_mv_mw: number
+  p_vsc_out_mw: number
+  p_ac_110kv: number
+  p_dc_110kv: number
+  p_110_total: number
+  local_mix_wan_yr: number
   vsc_capacity_mva: number
-  trunk: { length_km: number; circuits: number; section_mm2: number | null; voltage_drop_pct: number; audits: Audit[] }
+  trunk: {
+    length_km: number; circuits: number; section_mm2: number | null; voltage_drop_pct: number; audits: Audit[]
+    peak_loss_mw: number; feeder_power_mw: number; feeder_limit_mw: number; investment_wan: number
+    capex_wan_yr: number; om_wan_yr: number; loss_wan_yr: number
+  }
+}
+export interface PointDCCostComparison {
+  ac_cost_wan_yr: number
+  point_dc_cost_wan_yr: number
+  saving_wan_yr: number
+  saving_pct: number
+  recommended: boolean
+  breakeven_dc_cost_scale: number | null
+}
+export interface PointDCEquipment {
+  unit_group_count: number
+  units_per_group: number
+  unit_capacity_mva: number
+  installed_capacity_mva: number
+}
+export interface PointDCRecommendation {
+  parcel_id: string
+  zone_id: string
+  code: string
+  name: string
+  area_m2: number
+  total_load_mw: number
+  dc_load_mw: number
+  dc_penetration: number
+  geometry: Area | null
+  center_lonlat: XY | null
+  costs_by_perspective: Record<Perspective, PointDCCostComparison>
+  ac_equipment: PointDCEquipment
+  point_dc_equipment: PointDCEquipment
+  reason: string
 }
 export interface Candidate {
   sequence_id: string; feasible: boolean; costs: Costs | null; layers: Layer[]; hybrid_split: Hybrid | null
   failed_reasons: string[]; traces: Trace[]
 }
 export interface ZoneResult {
+  point_dc_recommendations: PointDCRecommendation[]
   zone: Zone
   candidates_by_perspective: Record<Perspective, Record<string, Candidate>>
   decisions: Record<Perspective, Decision>
@@ -157,10 +205,14 @@ export interface NetworkPlan {
   sequence_id: string | null
   zone_sequence_map: Record<string, string>
   link_results: (Link & { effective_length_km: number; circuits: number; tie_voltage_kv: number; annual_cost_wan_yr: number; traces: Trace[] })[]
-  mix_penalty: { total_wan_yr: number; traces: Trace[] }
+  mix_penalty: {
+    total_wan_yr: number; traces: Trace[]
+    spare_wan_yr?: number; om_wan_yr?: number; boundary_wan_yr?: number; boundary_reliability_wan_yr?: number
+  }
   costs: Costs
 }
 export interface Period {
+  point_dc_recommendations: PointDCRecommendation[]
   zones: Record<string, ZoneResult>
   total_area_km2: number
   total_load_mw: number

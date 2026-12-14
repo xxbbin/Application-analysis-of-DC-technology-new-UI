@@ -1,4 +1,4 @@
-import type { Costs, Decision, Horizon, NetworkPlan, Period, Perspective, Tier } from './types'
+import type { Costs, Decision, Horizon, HybridMode, NetworkPlan, Period, Perspective, PointDCRecommendation, Settings, Tier } from './types'
 
 export const horizons = ['near', 'far'] as const
 export const periodLabels: Record<Horizon, string> = { near: '近期 2026–2030', far: '远期 2030–2035' }
@@ -33,7 +33,49 @@ export const signedPct = (percent: number | null | undefined) => percent == null
 export const tierColor = (decision?: Decision) => decision?.tier ? tiers[decision.tier].color : noDataColor
 export const tierText = (decision?: Decision) => decision?.tier ? decision.tier + ' ' + tiers[decision.tier].label : '待研判'
 export const thresholdHint = (decision: Decision | undefined, threshold: number) =>
-  decision?.industry_threshold_conflict ? pct(threshold, 0) + ' 经验门槛冲突 · ' + decision.reasons.map(r => r.message).join(' ') : ''
+  decision?.industry_threshold_conflict ? pct(threshold, 0) + ' 经验门槛冲突 · ' + decision.reasons.map(r => planningText(r.message)).join(' ') : ''
+
+export const densityLabels: Record<NonNullable<Settings['density_preset']>, string> = {
+  v8_high_intensity: '高强度远景密度',
+  gb50293_ev_adjusted: '国标充换电修正密度',
+  gb50293_raw: '国标历史回归密度',
+}
+export const loadItemLabels: Record<string, string> = {
+  EV: '电动汽车充电', IT: '信息与通信设备', AC: '空调与通风', LT: '照明', OT: '其他用电',
+}
+export function hybridModeLabel(mode: HybridMode | null | undefined) {
+  if (mode === 'shared_110kv') return '站内合建直降换流 (110kV/±10kV)'
+  if (mode === 'dedicated_110kv') return '独立换流站 (110kV/±10kV)'
+  return '中压混联分供'
+}
+
+// Backend diagnostics and formula traces may still use internal terminology.
+export function planningText(value: string) {
+  return value
+    .replace(/\b(?:M1-a|shared_110kv)\b/g, hybridModeLabel('shared_110kv'))
+    .replace(/\b(?:M1-b|dedicated_110kv)\b/g, hybridModeLabel('dedicated_110kv'))
+    .replace(/\b(?:M1|HYBRID_AC_DC)\b/g, '中压混联分供')
+    .replace(/γ_pv|\bgamma_pv\b/g, '本地光储直流自消纳比例')
+    .replace(/Ω_DC/g, '直流分供核心区').replace(/Ω_AC/g, '常规交流供电区')
+    .replace(/λ_bus/g, '末端直流占比').replace(/λ/g, '直流占比')
+    .replace(/v8_high_intensity|gb50293_ev_adjusted|gb50293_raw/g, key => densityLabels[key as keyof typeof densityLabels])
+    .replace(/\bV8\b/g, '三片区基准算例')
+}
+
+export function recommendedPoints(points: readonly PointDCRecommendation[], perspective: Perspective) {
+  return points.filter(point => point.costs_by_perspective[perspective].recommended)
+    .sort((a, b) => b.costs_by_perspective[perspective].saving_wan_yr - a.costs_by_perspective[perspective].saving_wan_yr
+      || a.zone_id.localeCompare(b.zone_id) || a.parcel_id.localeCompare(b.parcel_id))
+}
+
+export function summarizePoints(points: readonly PointDCRecommendation[], perspective: Perspective) {
+  const recommended = recommendedPoints(points, perspective)
+  return {
+    points: recommended,
+    count: recommended.length,
+    saving: recommended.reduce((sum, point) => sum + point.costs_by_perspective[perspective].saving_wan_yr, 0),
+  }
+}
 
 export function penetrationColor(value: number | null) {
   if (value === null) return noDataColor

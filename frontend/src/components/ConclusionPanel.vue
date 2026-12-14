@@ -1,0 +1,89 @@
+﻿<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { hybridModeLabel, num, pct, recommendedPlan, summarizePoints, thresholdHint, tierColor, tierText } from '../presentation'
+import type { Evaluation, Horizon, Period, Perspective, PointDCRecommendation } from '../types'
+import EvolutionPanel from './EvolutionPanel.vue'
+
+const props = defineProps<{
+  result: Evaluation; period: Period; perspective: Perspective; zoneId: string; threshold: number
+  name: (id: string | null) => string; importInfo: string
+}>()
+const emit = defineEmits<{
+  zone: [string]; point: [PointDCRecommendation, boolean]; perspective: [Perspective]; evolution: [string, Horizon]
+}>()
+const social = 'social_total_wan_yr'
+const expanded = ref(false)
+const summary = computed(() => summarizePoints(props.period.point_dc_recommendations, props.perspective))
+const socialCount = computed(() => summarizePoints(props.period.point_dc_recommendations, social).count)
+const counts = computed(() => {
+  const zones: Record<string, number> = {}
+  for (const point of summary.value.points) zones[point.zone_id] = (zones[point.zone_id] ?? 0) + 1
+  return zones
+})
+const decision = computed(() => props.period.decisions[props.perspective])
+const network = computed(() => recommendedPlan(props.period, props.perspective))
+const conflict = computed(() => {
+  const messages = new Set([thresholdHint(decision.value, props.threshold),
+    ...Object.values(props.period.zones).map(zone => thresholdHint(zone.decisions[props.perspective], props.threshold))])
+  return [...messages].filter(Boolean)
+})
+const visiblePoints = computed(() => expanded.value ? summary.value.points : summary.value.points.slice(0, 10))
+watch(() => [props.period, props.perspective], () => { expanded.value = false })
+</script>
+
+<template>
+  <section class="stack conclusion-panel" aria-label="研判结论">
+    <div class="overview-grid">
+      <div><span>规划总峰荷</span><strong>{{ num(period.total_load_mw) }} <small>MW</small></strong></div>
+      <div><span>综合直流占比</span><strong>{{ pct(period.dc_penetration) }}</strong></div>
+      <div><span>推荐方案总年费</span><strong>{{ num(network?.costs[perspective]) }} <small>万元/年</small></strong></div>
+      <div><span>全域研判结论</span><strong class="overview-tier" :style="{ color: tierColor(decision) }">{{ tierText(decision) }}</strong></div>
+    </div>
+    <EvolutionPanel :result="result" :perspective="perspective" :name="name" @inspect="(id, year) => emit('evolution', id, year)" />
+    <details v-if="conflict.length" class="inner-details threshold-details">
+      <summary>{{ pct(threshold, 0) }} 经验门槛冲突说明</summary>
+      <p v-for="message in conflict" :key="message">{{ message }}</p>
+    </details>
+    <p v-if="summary.count && (decision?.tier === 'T0' || decision?.tier === 'T1')" class="point-tip">
+      主网保持交流，建议在 {{ summary.count }} 处重点地块实施单点直流直供。
+    </p>
+    <section class="stack">
+      <div class="card-line"><h3>片区推荐</h3><small>{{ Object.keys(period.zones).length }} 个片区</small></div>
+      <div class="zone-list">
+        <button v-for="(zone, id) in period.zones" :key="id" class="zone-card" :aria-pressed="zoneId === id" @click="emit('zone', id)">
+          <span class="card-line"><strong>{{ zone.zone.zone_name || id }}</strong>
+            <span class="tier-pill" :style="{ '--tier': tierColor(zone.decisions[perspective]) }">{{ tierText(zone.decisions[perspective]) }}</span>
+          </span>
+          <small>峰荷 {{ num(zone.zone.peak_load_mw) }} MW · 直流占比 {{ pct(zone.zone.dc_penetration) }} · 直供推荐 {{ counts[id] ?? 0 }} 处</small>
+          <span class="card-line"><span>{{ zone.decisions[perspective].hybrid_mode ? hybridModeLabel(zone.decisions[perspective].hybrid_mode) : name(zone.decisions[perspective].best_sequence_id) }}</span>
+            <span v-if="zone.decisions[perspective].is_gray_zone" class="gray-chip"><i class="hatch"></i>临界灰区</span>
+          </span>
+        </button>
+      </div>
+    </section>
+    <section class="stack point-section">
+      <div class="card-line"><h3>点状直流直供推荐</h3><span class="count-chip">{{ summary.count }} 处</span></div>
+      <p class="point-summary">共识别 <strong>{{ summary.count }}</strong> 处推荐单点 · 预计合计年省 <strong>{{ num(summary.saving, 3) }}</strong> 万元/年</p>
+      <div v-if="!summary.count && perspective !== social && socialCount" class="point-tip stack">
+        <p>当前口径按电网侧费用核算，暂未识别出可节省年费的单点。计入用户侧费用后有 {{ socialCount }} 处可推荐。</p>
+        <button @click="emit('perspective', social)">切换全社会口径查看 {{ socialCount }} 处推荐点</button>
+      </div>
+      <p v-else-if="!summary.count" class="muted">{{ period.point_dc_recommendations.length ? '当前口径下暂无可节省年费的推荐点。' : '当前数据中暂无达到单点直供评估条件的地块。' }}</p>
+      <article v-for="point in visiblePoints" :key="point.zone_id + ':' + point.parcel_id" class="point-card">
+        <button class="point-locate" @click="emit('point', point, false)">
+          <span class="card-line"><strong>{{ point.name || point.parcel_id }}</strong><span class="tag">{{ point.code }}</span></span>
+          <small>{{ period.zones[point.zone_id]?.zone.zone_name || point.zone_id }} · {{ point.parcel_id }} · 直流 {{ num(point.dc_load_mw, 3) }} MW · 占比 {{ pct(point.dc_penetration) }}</small>
+          <small>10kV/±375V 整流装机 {{ num(point.point_dc_equipment.installed_capacity_mva, 3) }} MVA</small>
+        </button>
+        <div class="point-card-footer">
+          <strong>年省 {{ num(point.costs_by_perspective[perspective].saving_wan_yr, 3) }} 万元 · {{ num(point.costs_by_perspective[perspective].saving_pct) }}%</strong>
+          <button @click="emit('point', point, true)">查看白盒</button>
+        </div>
+      </article>
+      <button v-if="summary.count > 10" class="expand-points" :aria-expanded="expanded" @click="expanded = !expanded">
+        {{ expanded ? '收起至前 10 处' : '展开全部 ' + summary.count + ' 处' }}
+      </button>
+    </section>
+    <details v-if="importInfo" class="inner-details import-info"><summary>导入与覆盖信息</summary><p>{{ importInfo }}</p></details>
+  </section>
+</template>

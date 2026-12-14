@@ -1,5 +1,5 @@
 import { computed, ref, shallowRef } from 'vue'
-import type { Evaluation, Horizon, Nature, ParcelInput, Perspective, PlanningRequest, Zone } from './types'
+import type { Evaluation, Horizon, Nature, ParcelInput, Perspective, PlanningRequest, Settings, Spec, Zone } from './types'
 
 export function snapshot<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
@@ -14,6 +14,34 @@ export function withNature(request: PlanningRequest, nature: Nature): PlanningRe
     zones: request.zones?.map(zone => ({ ...zone, planning_nature: nature })),
     grids: grids?.map(grid => ({ ...grid, planning_nature: nature })),
   }
+}
+
+export function settingsValues(spec: Pick<Spec, 'benchmark' | 'macro_defaults'>, request?: PlanningRequest): Settings {
+  const baseline = spec.benchmark
+  const macro = spec.macro_defaults
+  return {
+    scenario: request?.scenario ?? baseline.scenario,
+    density_preset: request?.density_preset ?? baseline.density_preset,
+    h6_policy: request?.h6_policy ?? baseline.h6_policy,
+    gamma_pv: request?.gamma_pv ?? baseline.gamma_pv,
+    coincidence_factor: request?.coincidence_factor ?? baseline.coincidence_factor,
+    district_cooling: request?.district_cooling ?? baseline.district_cooling,
+    dc_converter_cost_scale: request?.dc_converter_cost_scale ?? macro.dc_converter_cost_scale_default,
+    electricity_price_yuan_per_kwh: request?.electricity_price_yuan_per_kwh ?? macro.electricity_price_yuan_per_kwh,
+    discount_rate: request?.discount_rate ?? macro.discount_rate,
+  }
+}
+
+export function planningNature(request: PlanningRequest): Nature | 'source' {
+  const natures = new Set([...(request.zones ?? []), ...(request.grids ?? [])].map(row => row.planning_nature ?? 'new'))
+  return natures.size > 1 ? 'source' : natures.has('existing') ? 'existing' : 'new'
+}
+
+export function settingsChanged(spec: Pick<Spec, 'benchmark' | 'macro_defaults'>, request: PlanningRequest) {
+  const defaults = settingsValues(spec)
+  const current = settingsValues(spec, request)
+  return (Object.keys(defaults) as (keyof Settings)[]).some(key => current[key] !== defaults[key])
+    || [...(request.zones ?? []), ...(request.grids ?? [])].some(row => row.planning_nature === 'existing')
 }
 
 export function overrideParcel(request: PlanningRequest, id: string, kw: number | null, fraction: ParcelInput['custom_dc_penetration']) {

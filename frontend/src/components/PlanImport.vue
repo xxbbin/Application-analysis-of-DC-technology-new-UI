@@ -1,12 +1,12 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api, stored, storeLocal, type AnalyzeMode } from '../api'
-import { num } from '../presentation'
+import { num, planningText } from '../presentation'
 import { previewOverlay } from '../spatial'
 import type { Overlay, PlanResult, Preflight, Registration, Spec, Vision, XY } from '../types'
 
-const props = defineProps<{ spec: Spec }>()
-const emit = defineEmits<{ overlay: [Overlay | null]; ready: [PlanResult]; close: []; fit: [] }>()
+const props = defineProps<{ spec: Spec; docked: boolean }>()
+const emit = defineEmits<{ overlay: [Overlay | null]; ready: [PlanResult]; dock: []; fit: [] }>()
 const key = 'dc-planning.vision-key'
 const file = ref<File>()
 const preview = ref<Preflight>()
@@ -66,7 +66,6 @@ async function loadPreview() {
   try {
     preview.value = await api.preflight(file.value, isDxf.value ? dxfOptions() : undefined)
     overrides.value = {}
-    if (overlay.value) emit('fit')
   } catch (e) { error.value = (e as Error).message }
   finally { busy.value = false }
 }
@@ -114,8 +113,7 @@ const sources: Record<string, string> = {
 </script>
 
 <template>
-  <section class="panel plan-panel">
-    <header class="panel-heading"><div><h2>控规图纸预检与配准</h2><p>PDF 首页、JPG、PNG 或 DXF</p></div><button @click="emit('close')">关闭</button></header>
+  <section class="plan-panel">
     <form class="panel-content stack" @submit.prevent="analyze(false)">
       <label>选择图纸<input type="file" accept=".pdf,.jpg,.jpeg,.png,.dxf" :disabled="busy" @change="selectFile" /></label>
       <datalist id="landuse-options"><option v-for="(land, code) in spec.landuses" :key="code" :value="code">{{ land.name }}</option></datalist>
@@ -149,7 +147,9 @@ const sources: Record<string, string> = {
         <div class="inline-form">
           <label>配准透明度 {{ num(registration.opacity * 100, 0) }}%
             <input v-model.number="registration.opacity" type="range" min="0" max="1" step=".05" /></label>
-          <button type="button" :disabled="!overlay" @click="emit('fit')">定位图纸</button>
+          <button type="button" :disabled="!overlay" @click="docked ? emit('fit') : emit('dock')">
+            {{ docked ? '定位图纸' : '配准预览' }}
+          </button>
         </div>
         <img class="plan-preview" :src="'data:image/png;base64,' + preview.preview_base64" alt="图纸预检缩略图" />
         <p class="muted">{{ preview.width_px }} × {{ preview.height_px }} px ·
@@ -170,7 +170,7 @@ const sources: Record<string, string> = {
             </label>
           </div>
         </details>
-        <p v-if="preview.warnings.length" class="notice">{{ preview.warnings.join(' ') }}</p>
+        <p v-if="preview.warnings.length" class="notice">{{ planningText(preview.warnings.join(' ')) }}</p>
       </div>
       <details v-if="!isDxf" class="inner-details">
         <summary>OpenAI 兼容视觉模型（可选）</summary>
@@ -183,8 +183,8 @@ const sources: Record<string, string> = {
           <button type="button" :disabled="!visionReady || !preview || !overlay || busy || probing" @click="analyze(true)">视觉辅助分析</button>
         </div>
       </details>
-      <p v-if="error" class="notice error" role="alert">{{ error }}</p>
-      <p v-if="message" class="notice" role="status">{{ message }}</p>
+      <p v-if="error" class="notice error" role="alert">{{ planningText(error) }}</p>
+      <p v-if="message" class="notice" role="status">{{ planningText(message) }}</p>
       <button class="primary" :disabled="busy || !preview || (!isDxf && !overlay)">{{ busy ? '正在处理图纸…' : '解析图纸并研判' }}</button>
     </form>
   </section>

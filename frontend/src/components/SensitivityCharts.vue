@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { densityCurve, phaseCaption, phaseCells, plot, systemColors } from '../charts'
 import { num, pct } from '../presentation'
@@ -9,10 +9,20 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ slice: [number]; retry: [] }>()
 const hovered = ref('')
+const expanded = ref(false)
+const dialog = ref<HTMLDialogElement>()
+function enlarge() {
+  expanded.value = true
+  dialog.value?.showModal()
+}
+function shrink() {
+  expanded.value = false
+  dialog.value?.close()
+}
 const hidden = ref<string[]>([])
 const cells = computed(() => props.data ? phaseCells(props.data.phase_2d, props.grayFraction) : [])
 const curve = computed(() => densityCurve(props.data?.curve_1d.points ?? []))
-const phaseHint = ref('点击相图色块，可按该渗透率刷新右侧曲线。')
+const phaseHint = ref('点击相图色块，可按该直流渗透率刷新负荷密度曲线。')
 watch(() => props.data, () => { hovered.value = '' })
 
 function highlight(cell: (typeof cells.value)[number]) {
@@ -24,9 +34,13 @@ function toggle(sequence: string) {
 </script>
 
 <template>
+  <dialog ref="dialog" class="dialog chart-dialog" aria-label="放大灵敏度图" @cancel.prevent="shrink" />
+  <Teleport :to="dialog ?? 'body'" :disabled="!expanded">
   <section class="panel chart-panel" aria-label="灵敏度分析" :aria-busy="loading">
     <header class="panel-heading">
-      <div><h2>临界相图与负荷密度曲线</h2><p>以当前片区面积、敷设与地价作为扫描基准。M1 需要地块几何，扫参比较纯序列。</p></div>
+      <div><h2>临界相图与负荷密度曲线</h2><p>以当前片区为基准，对比纯交流与全直流序列。</p></div>
+      <button v-if="expanded" @click="shrink">关闭放大视图</button>
+      <button v-else :disabled="!data" @click="enlarge">放大查看</button>
       <span v-if="loading" class="muted" role="status">计算中…</span>
     </header>
     <div v-if="error" class="notice error">{{ error }} <button @click="emit('retry')">重试</button></div>
@@ -63,11 +77,11 @@ function toggle(sequence: string) {
         <div class="chart-caption" aria-live="polite">{{ phaseHint }}</div>
       </div>
       <div>
-        <h3>一维负荷密度曲线 <small>λ = {{ pct(data.curve_1d.dc_penetration) }}</small></h3>
+        <h3>一维负荷密度曲线 <small>直流占比 {{ pct(data.curve_1d.dc_penetration) }}</small></h3>
         <div class="legend curve-legend">
           <button v-for="line in curve.lines" :key="line.sequence" :title="name(line.sequence)"
             :aria-pressed="!hidden.includes(line.sequence)" @click="toggle(line.sequence)">
-            <i :style="{ background: line.color }"></i>{{ line.sequence }}
+            <i :style="{ background: line.color }"></i>{{ name(line.sequence) }}
           </button>
         </div>
         <svg viewBox="0 0 580 275" role="group" aria-label="候选序列单位面积年费用曲线">
@@ -94,4 +108,5 @@ function toggle(sequence: string) {
     </div>
     <div v-else-if="!error" class="placeholder">{{ loading ? '正在生成相图与曲线…' : '完成一次研判后查看灵敏度。' }}</div>
   </section>
+  </Teleport>
 </template>
