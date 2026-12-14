@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, downloadBlob, downloadName } from './api'
 import { defaultBasemap } from './basemap'
 import { pct, perspectiveLabels, planRanking, planningText } from './presentation'
 import { allocations, type Allocation, type RegistrationMode, type RegistrationPreview } from './spatial'
 import { createWorkbench, overrideParcel, settingsChanged, snapshot, withNature } from './state'
-import type { Basemap, Horizon, Nature, Overlay, ParcelInput, Perspective, PlanningRequest, PlanResult,
+import type { Basemap, Horizon, Nature, Overlay, ParcelInput, Perspective, PhaseYAxis, PlanningRequest, PlanResult,
   PointDCRecommendation, Preview, SearchItem, Sensitivity, Settings, Spec, ViewMode } from './types'
 import AnalysisPanel from './components/AnalysisPanel.vue'
 import BasemapDialog from './components/BasemapDialog.vue'
@@ -47,7 +47,7 @@ const selectedPlanId = ref('')
 const sensitive = shallowRef<Sensitivity>()
 const sensitivityError = ref('')
 const sensitivityLoading = ref(false)
-const slice = ref<number>()
+const slice = ref<{ axis: PhaseYAxis; value: number }>()
 const refresh = ref(0)
 const mapTabs = [
   { key: 'recommendation', label: '推荐方案图' }, { key: 'heat', label: '直流负荷热力图' },
@@ -100,7 +100,9 @@ watch([analysis, horizon, perspective, zoneId, slice, refresh, tab], (_, __, onC
     try {
       const data = await api.sensitivity({
         planning_request: current.request, zone_id: zoneId.value, horizon: horizon.value,
-        perspective: perspective.value, dc_penetration: slice.value,
+        perspective: perspective.value, y_axis: slice.value?.axis,
+        dc_penetration: slice.value?.axis === 'dc_penetration' ? slice.value.value : undefined,
+        dc_converter_cost_scale: slice.value?.axis === 'dc_converter_cost_scale' ? slice.value.value : undefined,
       }, abort.signal)
       if (!abort.signal.aborted) sensitive.value = data
     } catch (e) {
@@ -175,7 +177,14 @@ async function loadManual(request?: PlanningRequest) {
   if (!spec.value) return
   await evaluateInput(snapshot(request ?? spec.value.benchmark), { label: request ? '手工片区' : '三片区基准算例' })
 }
+function closeExportMenu() {
+  if (exportMenu.value) exportMenu.value.open = false
+}
+function handleDocumentClick(event: MouseEvent) {
+  if (exportMenu.value?.open && !exportMenu.value.contains(event.target as Node)) closeExportMenu()
+}
 function openInput() {
+  closeExportMenu()
   error.value = ''
   showInput.value = true
 }
@@ -265,7 +274,11 @@ async function exportFile(kind: 'geojson' | 'excel' | 'docx' | 'png') {
   } catch (e) { error.value = planningText((e as Error).message) }
   finally { busy.value = '' }
 }
-onMounted(initialize)
+onMounted(() => {
+  document.addEventListener('click', handleDocumentClick)
+  void initialize()
+})
+onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick))
 </script>
 
 <template>
@@ -296,7 +309,7 @@ onMounted(initialize)
         <summary>③ 导出成果 <span aria-hidden="true">▾</span></summary>
         <div class="menu-items">
           <button :disabled="!analysis || !!statusText" @click="exportFile('geojson')">GeoJSON 地理成果</button>
-          <button :disabled="!analysis || !!statusText" @click="exportFile('excel')">Excel 五表台账</button>
+          <button :disabled="!analysis || !!statusText" @click="exportFile('excel')">Excel 六表台账</button>
           <button :disabled="!analysis || !!statusText" @click="exportFile('docx')">Word 选型计算书</button>
           <button :disabled="!mapView || !!statusText" @click="exportFile('png')">当前地图 PNG</button>
         </div>
@@ -355,7 +368,7 @@ onMounted(initialize)
               :name="name" :scale="scale" :ranking="ranking" :selected="rankedSelection" @perspective="perspective = $event"
               @plan="selectedPlanId = $event">
               <SensitivityCharts :data="sensitive" :name="name" :loading="sensitivityLoading" :error="sensitivityError"
-                :gray-fraction="spec.decision_defaults.gray_zone_fraction" @slice="slice = $event" @retry="refresh++" />
+                :gray-fraction="spec.decision_defaults.gray_zone_fraction" @slice="(axis, value) => slice = { axis, value }" @retry="refresh++" />
             </AnalysisPanel>
             <CalculationPanel v-else :period="period" :perspective="perspective" :zone-id="zoneId"
               :name="name" :plan="rankedSelection?.plan" @zone="selectZone" />

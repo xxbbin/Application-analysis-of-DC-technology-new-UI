@@ -39,8 +39,10 @@ export const pct = (fraction: number | null | undefined, digits = 1) => fraction
 export const signedPct = (percent: number | null | undefined) => percent == null ? '—' : (percent > 0 ? '+' : '') + num(percent, 2) + '%'
 export const tierColor = (decision?: Decision) => decision?.tier ? tiers[decision.tier].color : '#81909f'
 export const tierText = (decision?: Decision) => decision?.tier ? decision.tier + ' ' + tiers[decision.tier].label : '待研判'
-export const thresholdHint = (decision: Decision | undefined, threshold: number) =>
-  decision?.industry_threshold_conflict ? pct(threshold, 0) + ' 经验门槛冲突 · ' + decision.reasons.map(r => planningText(r.message)).join(' ') : ''
+export const thresholdHint = (decision: Decision | undefined, threshold?: number) =>
+  decision?.industry_threshold_conflict
+    ? (threshold == null ? '' : pct(threshold, 0) + ' 经验门槛冲突 · ') + decision.reasons.map(r => planningText(r.message)).join(' ')
+    : ''
 
 export const densityLabels: Record<NonNullable<Settings['density_preset']>, string> = {
   v8_high_intensity: '高强度远景密度',
@@ -84,6 +86,13 @@ export function summarizePoints(points: readonly PointDCRecommendation[], perspe
   }
 }
 
+export function pointInvestmentAdvice(point: PointDCRecommendation) {
+  const { social_total_wan_yr: social, utility_with_rel_wan_yr: utility } = point.costs_by_perspective
+  if (!social.recommended) return '当前条件下建议保留常规 10/0.4kV 交流台区供电。'
+  if (utility.recommended) return '投资界面建议：全社会与电网侧双赢，电网或用户投资均可形成经济闭环。'
+  return '投资界面建议：全社会净省、电网侧单算不划算，建议划归用户红线内专变或综合能源投资，电网仅负责 10kV 交流电源接入。'
+}
+
 export function penetrationColor(value: number | null) {
   if (value === null || !Number.isFinite(value)) return noDataColor
   for (let i = penetrationBuckets.length - 1; i > 0; i--) {
@@ -95,21 +104,28 @@ export function parityReduction(current: number, parity: number | null | undefin
   return parity == null || current <= 0 ? null : Math.max(0, 1 - parity / current)
 }
 export function recommendedPlan(period: Period, perspective: Perspective) {
-  const mode = period.recommended_mode[perspective]
-  if (!mode) return null
-  return (mode === 'partitioned' ? period.best_partitioned : period.best_unified)[perspective]
+  return planRanking(period, perspective)[0]?.plan ?? null
 }
 export function planRanking(period: Period, perspective: Perspective) {
   const partitioned = period.best_partitioned[perspective]
+  const combined = period.point_dc_combined_plan?.[perspective]
   const unified = period.unified_rankings_by_perspective?.[perspective] ?? period.unified_rankings
   const rows = unified.map(plan => ({ id: 'unified:' + plan.sequence_id, plan }))
   if (partitioned) rows.push({ id: 'partitioned', plan: partitioned })
+  if (combined) rows.push({ id: 'point-dc', plan: combined })
   const hasDc = (plan: NetworkPlan) => Object.values(plan.zone_sequence_map).some(id => !id.startsWith('AC_'))
   return rows.sort((left, right) => left.plan.costs[perspective] - right.plan.costs[perspective]
     || Number(hasDc(left.plan)) - Number(hasDc(right.plan)))
 }
 export function planTitle(plan: NetworkPlan, name: (id: string | null) => string) {
+  if (plan.sequence_id === 'AC_WITH_POINT_DC') return '交流主网 + 点状直流直供（' + plan.point_dc_count + ' 处）'
   return plan.sequence_id ? '全域统一 · ' + name(plan.sequence_id) : '分区差异化 · 最优组合'
+}
+
+export function planModeLabel(plan: NetworkPlan | null) {
+  if (!plan) return '无可行方案'
+  if (plan.sequence_id === 'AC_WITH_POINT_DC') return '交流主网 + 点状直供'
+  return plan.sequence_id ? '全域统一' : '分区差异化'
 }
 
 export function ledgerRows(costs: Costs, perspective: Perspective) {

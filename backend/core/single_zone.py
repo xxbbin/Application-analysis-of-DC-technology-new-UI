@@ -105,11 +105,12 @@ def _hybrid_results(zone, request, kb, projection, geometry_candidates):
     ]
 
 
-def _hybrid_placeholder(zone, results, perspective):
+def _hybrid_placeholder(zone, results, perspective, selected):
     if results:
         return min(results, key=lambda result: getattr(result.costs, perspective))
     reason = "混联分供需可定位的地块明细。" if not any(p.geometry for p in zone.parcels) else (
-        "没有地块组合同时通过直流极核准入、空间剥离和交流剩余负荷校验。"
+        "当前候选序列中没有可用的混联交流底盘。" if selected and not any(key.startswith("AC_") for key in selected)
+        else "未找到满足直流核心区准入、空间布局和交流底盘配对约束的混联方案。"
     )
     return ZoneSequenceResult(
         zone_id=zone.zone_id, sequence_id=HYBRID, sequence_name="中压交直流混联分供",
@@ -128,7 +129,7 @@ def evaluate_candidates(zone, request, kb, projection=None, *, ac_cache=None, ge
         return {p: pure for p in PERSPECTIVES}
     hybrids = _hybrid_results(zone, request, kb, projection, geometry_candidates)
     return {
-        p: {**pure, HYBRID: best_candidate(hybrids, p) or _hybrid_placeholder(zone, hybrids, p)}
+        p: {**pure, HYBRID: best_candidate(hybrids, p) or _hybrid_placeholder(zone, hybrids, p, selected)}
         for p in PERSPECTIVES
     }
 

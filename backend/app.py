@@ -4,6 +4,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -17,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from .core.multi_zone import evaluate_multi_zone
 from .core.schemas import (
     HYBRID, BaseModel, EvaluationResult, Fraction, Horizon, LayingMode, Nonnegative, Perspective, PlanningRequest,
-    Positive, XY,
+    Positive, SensitivityYAxis, XY,
 )
 from .core.sensitivity import run_1d_load_density_sensitivity, run_2d_phase_diagram
 from .core.spec_loader import default_spec
@@ -246,6 +247,8 @@ class SensitivityOptions(BaseModel):
     densities_mw_km2: list[Nonnegative] | None = Field(None, min_length=1, max_length=100)
     load_densities: list[Nonnegative] | None = Field(None, min_length=1, max_length=60)
     dc_penetrations: list[Fraction] | None = Field(None, min_length=1, max_length=60)
+    y_axis: Literal["auto", SensitivityYAxis] = "auto"
+    dc_converter_cost_scales: list[Annotated[float, Field(ge=.2, le=2)]] | None = Field(None, min_length=1, max_length=60)
 
 
 @app.post("/api/sensitivity")
@@ -272,7 +275,8 @@ def sensitivity(options: SensitivityOptions = Body(default=SensitivityOptions())
         "curve_1d": run_1d_load_density_sensitivity(densities_mw_km2=options.densities_mw_km2,
                                                    dc_penetration=penetration, request=request, **explicit),
         "phase_2d": run_2d_phase_diagram(load_densities=options.load_densities, dc_penetrations=options.dc_penetrations,
-                                         request=request, **explicit),
+                                         y_axis=options.y_axis, dc_converter_cost_scales=options.dc_converter_cost_scales,
+                                         dc_penetration=penetration, request=request, **explicit),
     }
 
 

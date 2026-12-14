@@ -19,6 +19,10 @@ from .spec_loader import default_spec
 from .whitebox_load import prepare_zones
 
 
+POINT_COST_COMPONENTS = ("station_wan_yr", "om_wan_yr", "loss_wan_yr", "interface_wan_yr")
+POINT_SAVING_COMPONENTS = ("pv_loss_wan_yr", "pv_inverter_wan_yr")
+
+
 def _tie_layer(sequence_id, kb):
     sequence = kb.sequence(sequence_id)
     return min((layer for layer in sequence.layers if not layer.shared_upstream_hub),
@@ -190,43 +194,250 @@ def _network_plan(sequence_id, results, tie_results, zones, kb, request, perspec
     )
 
 
-def _partitioned(options, perspective, plan_factory, link_lower_bound):
-    """用片区与走廊的独立最小年费为精确分支定界提供下界。"""
-    if not all(options):
+def _combine_point_dc(ac_plan, zone_results, request, perspective):
+    if ac_plan is None:
+        return None
+    annual_deltas = defaultdict(list)
+    investment_deltas = []
+    count = 0
+    for zone_id, sequence in ac_plan.zone_sequence_map.items():
+        result = zone_results[zone_id]
+        points = [point for point in result.point_dc_recommendations
+                  if point.costs_by_perspective[perspective].recommended]
+        if not points:
+            continue
+        count += len(points)
+        coincidence = result.zone.coincidence_factor or request.coincidence_factor
+        ac_zone = result.candidates_by_perspective[perspective][sequence]
+        for component in (*POINT_COST_COMPONENTS, *POINT_SAVING_COMPONENTS):
+            delta = coincidence * fsum(getattr(point, f"delta_{component}") for point in points)
+            if component in POINT_COST_COMPONENTS:
+                # 台区级测算的抵扣以本片区已计提的对应费用为限。
+                delta = max(delta, -getattr(ac_zone.costs.social, component))
+            annual_deltas[component].append(delta)
+        investment_delta = coincidence * fsum(point.delta_equip_investment_wan for point in points)
+        investment_deltas.append(max(investment_delta, -ac_zone.total_equip_investment_wan))
+    if not count:
+        return None
+    parts = ac_plan.costs.social.model_dump(include=set(AnnualCostComponents.model_fields))
+    for component, deltas in annual_deltas.items():
+        updated = fsum((parts[component], *deltas))
+        # 全域费用已汇总一次，各片区全额抵扣时抵消求和舍入产生的尾差。
+        parts[component] = max(0.0, updated) if component in POINT_COST_COMPONENTS else updated
+    costs = TriplePerspectiveCost(social=AnnualCostComponents(**parts))
+    return ac_plan.model_copy(update={
+        "sequence_id": "AC_WITH_POINT_DC",
+        "costs": costs,
+        "static_total_investment_wan": fsum((ac_plan.static_total_investment_wan, *investment_deltas)),
+        "point_dc_count": count,
+        "point_dc_saving_wan_yr": getattr(ac_plan.costs, perspective) - getattr(costs, perspective),
+    })
+
+
+def _boundary_cost(a, b, std_a, sys_a, std_b, sys_b, transfer_mw, zones, kb, request, perspective):
+    if std_a == std_b or not transfer_mw:
+        return 0.0
+    mp, m, iz = kb.mix_penalty_defaults, kb.macro_defaults, kb.inter_zone_defaults
+    ac_rate = capital_recovery_factor(kb.discount(request), m.ac_substation_life_years) + m.ac_substation_om_rate
+    dc_rate = capital_recovery_factor(kb.discount(request), m.dc_converter_life_years) + m.dc_converter_om_rate
+    price = request.electricity_price_yuan_per_kwh or m.electricity_price_yuan_per_kwh
+    pair = "_".join(sorted((sys_a.lower(), sys_b.lower())))
+    dc_boundary = "dc" in pair
+    scale = kb.cost_scale(request) if dc_boundary else 1
+    exchange = iz.diversity_factor * transfer_mw
+    coupling = (dc_rate if dc_boundary else ac_rate) * scale * (
+        getattr(mp, f"couple_{pair}_fixed_wan") + getattr(mp, f"couple_{pair}_per_mw_wan") * transfer_mw
+    ) + energy_cost_wan(mp.couple_loss_rate * exchange, iz.tau_exchange_hours, price)
+    isolation = ac_rate * mp.iso_avg_sub_unit_cost_wan_per_mw * mp.iso_redundancy_theta * transfer_mw
+    voll = fsum(m.voll_yuan_per_kwh_by_reliability[zones[key].reliability_level or "normal"] for key in (a, b)) / 2
+    outage = energy_cost_wan(exchange, mp.iso_delta_eens_hours_per_yr, voll) if request.include_reliability_cost else 0.0
+    priced_outage = 0.0 if perspective == "utility_financial_wan_yr" else outage
+    return min(coupling, isolation + priced_outage)
+
+
+def _partitioned(options, zones, links, tie, tie_sequence, zone_map, kb, request, perspective, plan_factory):
+    """带增量边界/制式下界与初值剪枝的精确分支定界，避免无 35kV 等紧价差场景组合爆炸。"""
+    if not all(options) or len(options) <= 1:
         return {}
-    options = [sorted(((getattr(result.costs, perspective), result) for result in row),
-                      key=lambda item: (item[0], item[1].sequence_id)) for row in options]
     n = len(options)
-    best = {}
-    limits = {}
-    suffix = [link_lower_bound] * (n + 1)
+    zone_ids = [z.zone_id for z in zones]
+    idx_by_id = {zid: i for i, zid in enumerate(zone_ids)}
+
+    # 按跨区联络图 BFS 重排片区顺序，让每个新展开片区立刻结算其父联络边与异质边界费用。
+    adj = defaultdict(list)
+    for link in links:
+        u, v = idx_by_id[link.from_zone_id], idx_by_id[link.to_zone_id]
+        adj[u].append(v)
+        adj[v].append(u)
+    order = []
+    visited = set()
+    for start_node in sorted(range(n), key=lambda i: (-len(adj[i]), -zones[i].peak_load_mw, i)):
+        if start_node in visited:
+            continue
+        queue = [start_node]
+        visited.add(start_node)
+        for cur in queue:
+            order.append(cur)
+            for nxt in sorted(adj[cur], key=lambda i: (-zones[i].peak_load_mw, i)):
+                if nxt not in visited:
+                    visited.add(nxt)
+                    queue.append(nxt)
+    pos_of_orig = {orig: pos for pos, orig in enumerate(order)}
+
+    mp = kb.mix_penalty_defaults
+    fixed_minor = {
+        "AC": mp.inventory_holding_rate * mp.tool_base_ac_wan + mp.mgmt_fixed_ac_wan_yr,
+        "DC": mp.inventory_holding_rate * mp.tool_base_dc_wan + mp.mgmt_fixed_dc_wan_yr,
+    }
+    var_minor = {
+        "AC": mp.inventory_holding_rate * mp.spare_ratio_ac + mp.extra_om_rate_ac,
+        "DC": mp.inventory_holding_rate * mp.spare_ratio_dc + mp.extra_om_rate_dc,
+    }
+
+    # 预处理每个片区候选的费用、主标准、制式和投资额。
+    ordered_opts = []
+    for pos, orig in enumerate(order):
+        row = []
+        for res in options[orig]:
+            cost = getattr(res.costs, perspective)
+            std = res.dominant_standard
+            sys_type = "AC" if res.system_type == "HYBRID" else res.system_type
+            layers = res.layers if res.system_type != "HYBRID" else [l for l in res.layers if l.system_type == "AC"]
+            inv = fsum(l.equip_investment_wan for l in layers)
+            row.append((cost, res, std, sys_type, inv, bool(res.hybrid_split), res.system_type != "AC", tie_sequence(res)))
+        row.sort(key=lambda item: (item[0], item[1].sequence_id))
+        ordered_opts.append(row)
+
+    # 预计算每条联络边在两端确定后的精确费用（联络线 + 异质边界）及每条边的下界。
+    resolved_at = [[] for _ in range(n)]
+    edge_costs = []
+    link_mins = []
+    for seg, link in enumerate(links):
+        p_from, p_to = pos_of_orig[idx_by_id[link.from_zone_id]], pos_of_orig[idx_by_id[link.to_zone_id]]
+        if p_from < p_to:
+            lo, hi, swapped = p_from, p_to, False
+        else:
+            lo, hi, swapped = p_to, p_from, True
+        table = {}
+        min_edge = float("inf")
+        for i_lo, opt_lo in enumerate(ordered_opts[lo]):
+            for i_hi, opt_hi in enumerate(ordered_opts[hi]):
+                oa, ob = (opt_hi, opt_lo) if swapped else (opt_lo, opt_hi)
+                tie_res = tie(seg, oa[7], ob[7])
+                bc = _boundary_cost(
+                    link.from_zone_id, link.to_zone_id, oa[2], oa[3], ob[2], ob[3],
+                    tie_res.transfer_power_mw, zone_map, kb, request, perspective,
+                )
+                total_e = tie_res.annual_cost_wan_yr + bc
+                table[(i_lo, i_hi)] = total_e
+                if total_e < min_edge:
+                    min_edge = total_e
+        edge_costs.append(table)
+        link_mins.append(0.0 if min_edge == float("inf") else min_edge)
+        resolved_at[hi].append((seg, lo))
+
+    suffix_link_lb = [0.0] * (n + 1)
+    for k in range(n - 1, -1, -1):
+        suffix_link_lb[k] = suffix_link_lb[k + 1] + fsum(link_mins[seg] for seg, _ in resolved_at[k])
+
+    suffix_all = [0.0] * (n + 1)
+    suffix_ac = [0.0] * (n + 1)
     remaining_dc = [False] * (n + 1)
     remaining_ac = [True] * (n + 1)
-    for i in range(n - 1, -1, -1):
-        suffix[i] = suffix[i + 1] + options[i][0][0]
-        remaining_dc[i] = remaining_dc[i + 1] or any(r.system_type != "AC" for _, r in options[i])
-        remaining_ac[i] = remaining_ac[i + 1] and any(r.system_type == "AC" for _, r in options[i])
-    stack = [(0, [], 0.0, False)]
+    for k in range(n - 1, -1, -1):
+        suffix_all[k] = suffix_all[k + 1] + ordered_opts[k][0][0]
+        ac_costs = [item[0] for item in ordered_opts[k] if not item[6]]
+        suffix_ac[k] = (suffix_ac[k + 1] + min(ac_costs)) if (ac_costs and suffix_ac[k + 1] != float("inf")) else float("inf")
+        remaining_dc[k] = remaining_dc[k + 1] or any(item[6] for item in ordered_opts[k])
+        remaining_ac[k] = remaining_ac[k + 1] and bool(ac_costs)
+
+    best = {}
+    limits = {}
+
+    def record_choice(choice_indices):
+        selected_orig = [None] * n
+        seq_ids = set()
+        has_dc = False
+        for pos, opt_idx in enumerate(choice_indices):
+            item = ordered_opts[pos][opt_idx]
+            selected_orig[order[pos]] = item[1]
+            seq_ids.add(item[1].sequence_id)
+            if item[6]:
+                has_dc = True
+        if len(seq_ids) <= 1:
+            return
+        plan = plan_factory(None, selected_orig)
+        cost = getattr(plan.costs, perspective)
+        if cost < limits.get(has_dc, float("inf")) - 1e-12:
+            limits[has_dc], best[has_dc] = cost, plan
+
+    # 先用贪心与单区邻域 1-flip 快速种下紧上界，大幅提升分支定界剪枝率。
+    greedy_all = [0] * n
+    record_choice(greedy_all)
+    if remaining_ac[0]:
+        greedy_ac = [next(i for i, item in enumerate(ordered_opts[k]) if not item[6]) for k in range(n)]
+        record_choice(greedy_ac)
+    shared_seqs = set.intersection(*({item[1].sequence_id for item in row} for row in ordered_opts))
+    for seq_id in shared_seqs:
+        base = [next(i for i, item in enumerate(ordered_opts[k]) if item[1].sequence_id == seq_id) for k in range(n)]
+        for k in range(n):
+            for alt in range(len(ordered_opts[k])):
+                if alt != base[k]:
+                    cand = list(base)
+                    cand[k] = alt
+                    record_choice(cand)
+
+    def minor_lb(inv_by_std, sys_by_std):
+        if len(inv_by_std) <= 1:
+            return 0.0
+        total = 0.0
+        largest = 0.0
+        for std, inv in inv_by_std.items():
+            sys_t = sys_by_std[std]
+            c = fixed_minor[sys_t] + var_minor[sys_t] * inv
+            total += c
+            if c > largest:
+                largest = c
+        return total - largest
+
+    # 迭代 DFS，带精确增量边费与可采纳制式下界剪枝。
+    stack = [(0, [], 0.0, 0.0, False, {}, {})]
     while stack:
-        start, selected, spent, has_dc = stack.pop()
-        categories = []
-        if has_dc or remaining_dc[start]:
-            categories.append(True)
-        if not has_dc and remaining_ac[start]:
-            categories.append(False)
-        if all(spent + suffix[start] >= limits.get(category, float("inf")) + 1e-9 for category in categories):
+        start, picked, spent_z, spent_e, has_dc, inv_map, sys_map = stack.pop()
+        m_lb = minor_lb(inv_map, sys_map)
+        base_lb = spent_z + spent_e + suffix_link_lb[start] + m_lb
+        can_dc = has_dc or remaining_dc[start]
+        can_ac = (not has_dc) and remaining_ac[start]
+        pruned_dc = (not can_dc) or (base_lb + suffix_all[start] >= limits.get(True, float("inf")) - 1e-9)
+        pruned_ac = (not can_ac) or (base_lb + suffix_ac[start] >= limits.get(False, float("inf")) - 1e-9)
+        if pruned_dc and pruned_ac:
             continue
         if start == n:
-            if len({r.sequence_id for r in selected}) <= 1:
-                continue
-            plan = plan_factory(None, selected)
-            cost = getattr(plan.costs, perspective)
-            if cost < limits.get(has_dc, float("inf")):
-                limits[has_dc], best[has_dc] = cost, plan
+            record_choice(picked)
             continue
-        for cost, result in reversed(options[start]):
-            stack.append((start + 1, [*selected, result], spent + cost,
-                          has_dc or result.system_type != "AC"))
+        # 优先探索与已选主标准一致且便宜的分支，尽快刷新紧上界。
+        children = []
+        for opt_idx, item in enumerate(ordered_opts[start]):
+            cost, _, std, sys_t, inv, has_hyb, is_dc, _ = item
+            edge_inc = fsum(edge_costs[seg][(picked[lo], opt_idx)] for seg, lo in resolved_at[start])
+            next_inv = dict(inv_map)
+            next_sys = dict(sys_map)
+            next_inv[std] = next_inv.get(std, 0.0) + inv
+            next_sys[std] = sys_t
+            if has_hyb:
+                next_inv.setdefault("DC_10kV", 0.0)
+                next_sys["DC_10kV"] = "DC"
+            next_dc = has_dc or is_dc
+            next_lb = (spent_z + cost) + (spent_e + edge_inc) + suffix_link_lb[start + 1] + minor_lb(next_inv, next_sys)
+            next_can_dc = next_dc or remaining_dc[start + 1]
+            next_can_ac = (not next_dc) and remaining_ac[start + 1]
+            if ((not next_can_dc or next_lb + suffix_all[start + 1] >= limits.get(True, float("inf")) - 1e-9)
+                    and (not next_can_ac or next_lb + suffix_ac[start + 1] >= limits.get(False, float("inf")) - 1e-9)):
+                continue
+            children.append((next_lb, opt_idx, spent_z + cost, spent_e + edge_inc, next_dc, next_inv, next_sys))
+        children.sort(key=lambda c: c[0], reverse=True)
+        for _, opt_idx, nz, ne, ndc, ninv, nsys in children:
+            stack.append((start + 1, [*picked, opt_idx], nz, ne, ndc, ninv, nsys))
     return best
 
 
@@ -245,6 +456,7 @@ def evaluate_horizon(request, horizon, kb=None):
 
     unified_by_p = {}
     best_unified, best_partitioned, recommended, decisions = {}, {}, {}, {}
+    point_dc_combined = {}
     for perspective in PERSPECTIVES:
         options = [{key: r for key, r in result.candidates_by_perspective[perspective].items() if r.feasible}
                    for result in zone_results.values()]
@@ -264,11 +476,10 @@ def evaluate_horizon(request, horizon, kb=None):
         )
         # Search category optima independently so the comparison includes the best
         # genuinely differentiated plan even when a unified plan wins overall.
-        tie_options = {zone.zone_id: {tie_sequence(r) for r in row.values()} for zone, row in zip(zones, options)}
-        link_lower_bound = fsum(min((tie(i, a, b).annual_cost_wan_yr
-                                    for a in tie_options[link.from_zone_id] for b in tie_options[link.to_zone_id]),
-                                   default=0) for i, link in enumerate(links))
-        partitioned = _partitioned([list(row.values()) for row in options], perspective, make_plan, link_lower_bound)
+        partitioned = _partitioned(
+            [list(row.values()) for row in options], zones, links, tie, tie_sequence,
+            zone_map, kb, request, perspective, make_plan,
+        )
         partition_ranked = sorted(partitioned.values(), key=lambda p: getattr(p.costs, perspective))
         unified_by_p[perspective] = unified
         best_unified[perspective] = unified[0] if unified else None
@@ -288,6 +499,7 @@ def evaluate_horizon(request, horizon, kb=None):
         recommended[perspective] = ("unified" if winner.sequence_id else "partitioned") if winner else None
         ac = next((p for p in ranked if plan_type(p) == "AC"), None)
         dc = next((p for p in ranked if plan_type(p) != "AC"), None)
+        point_dc_combined[perspective] = _combine_point_dc(ac, zone_results, request, perspective)
         modes = {
             zone_results[z].candidates_by_perspective[perspective][seq].hybrid_split.mode
             for z, seq in winner.zone_sequence_map.items() if seq == "HYBRID_AC_DC"
@@ -305,7 +517,8 @@ def evaluate_horizon(request, horizon, kb=None):
     return MultiZoneComparisonResult(
         horizon=horizon, perspective=request.perspective, zones=zone_results, links=links,
         unified_rankings=unified_by_p[request.perspective], unified_rankings_by_perspective=unified_by_p, best_unified=best_unified,
-        best_partitioned=best_partitioned, recommended_mode=recommended, decisions=decisions,
+        best_partitioned=best_partitioned, point_dc_combined_plan=point_dc_combined,
+        recommended_mode=recommended, decisions=decisions,
         total_area_km2=area, total_load_mw=demand, dc_penetration=min(1, penetration), unassigned_parcels=unassigned,
         point_dc_recommendations=points,
     )

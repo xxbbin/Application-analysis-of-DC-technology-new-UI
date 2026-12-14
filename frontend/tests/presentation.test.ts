@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { createApp, h, nextTick, shallowRef } from 'vue'
 import canonical from '../../spec/canonical_spec.json'
 import { createBasemap, defaultBasemap, tiandituTemplate } from '../src/basemap'
-import { densityCurve, phaseCaption, phaseCells } from '../src/charts'
+import { densityCurve, phaseCaption, phaseCells, phaseValueLabel, plot, systemColors } from '../src/charts'
+import SensitivityCharts from '../src/components/SensitivityCharts.vue'
 import { ledgerRows, noDataColor, parityReduction, penetrationBuckets, penetrationColor, penetrationColors,
-  planRanking, thresholdHint, tierColor, tierText } from '../src/presentation'
-import type { Costs, CurvePoint, Decision, Ledger, NetworkPlan, Period, Phase, Tier } from '../src/types'
+  planModeLabel, planRanking, planTitle, recommendedPlan, thresholdHint, tierColor, tierText } from '../src/presentation'
+import type { Costs, CurvePoint, Decision, Ledger, NetworkPlan, Period, Phase, Sensitivity, Tier } from '../src/types'
 
 const perspective = 'social_total_wan_yr' as const
 
@@ -75,6 +77,15 @@ describe('研判、投资口径和临界灰区', () => {
     }, best_partitioned: { [perspective]: plan(null, 5, 6), utility_financial_wan_yr: plan(null, 12, 10) } } as Period
     expect(planRanking(period, perspective).map(row => row.id)).toEqual(['partitioned', 'unified:DC_test', 'unified:AC_test'])
     expect(planRanking(period, 'utility_financial_wan_yr').map(row => row.id)).toEqual(['unified:AC_test', 'unified:DC_test', 'partitioned'])
+
+    const combined = { ...plan('AC_WITH_POINT_DC', 4, 8), zone_sequence_map: { east: 'AC_test' }, point_dc_count: 138 }
+    const withPoints = { ...period, point_dc_combined_plan: { [perspective]: combined, utility_with_rel_wan_yr: null } }
+    expect(planRanking(withPoints, perspective).map(row => row.id)).toEqual(['point-dc', 'partitioned', 'unified:DC_test', 'unified:AC_test'])
+    expect(recommendedPlan(withPoints, perspective)).toBe(combined)
+    expect(recommendedPlan(withPoints, 'utility_financial_wan_yr')?.sequence_id).toBe('AC_test')
+    expect(planTitle(combined, () => '交流')).toBe('交流主网 + 点状直流直供（138 处）')
+    expect(planModeLabel(combined)).toBe('交流主网 + 点状直供')
+    expect(ledgerRows(combined.costs, perspective).at(-1)).toEqual(['总年费用', 4])
   })
 })
 
@@ -102,6 +113,57 @@ describe('SVG 图表几何', () => {
     expect(curve.lines[0].path.match(/M/g)).toHaveLength(2)
     expect(curve.lines[0].path).not.toContain('L')
     expect(curve.points[1].x - curve.points[0].x).toBeLessThan(curve.points[2].x - curve.points[1].x)
+  })
+
+  it('造价轴以倍率显示，低造价直流最优格位于下方', () => {
+    const phase: Phase = {
+      y_axis: 'dc_converter_cost_scale', y_values: [1.2, .3, .45], dc_converter_cost_scales: [1.2, .3, .45],
+      load_densities: [2, 5], dc_penetrations: [],
+      best_sequence_grid: [['AC', 'AC'], ['DC', 'DC'], ['DC', 'AC']],
+      best_system_grid: [['AC', 'AC'], ['DC', 'DC'], ['DC', 'AC']],
+      dc_advantage_pct_grid: [[-20, -10], [15, 20], [4, -4]],
+    }
+    const cells = phaseCells(phase, .05)
+    const [bottom, middle, top] = cells.filter(cell => cell.id.endsWith(':0'))
+    expect(bottom.color).toBe(systemColors.DC)
+    expect(bottom.y + bottom.height).toBeCloseTo(plot.bottom)
+    expect(middle.y + middle.height).toBeCloseTo(bottom.y)
+    expect(top.y + top.height).toBeCloseTo(middle.y)
+    expect(top.y).toBeCloseTo(plot.top)
+    expect(cells.map(cell => phaseValueLabel(cell.axis, cell.value))).toEqual(['0.30×', '0.30×', '0.45×', '0.45×', '1.20×', '1.20×'])
+    expect(phaseCaption(bottom, '直流序列')).toContain('0.30× · 直流序列')
+  })
+
+  it('相图色块传出当前纵轴的切片，曲线标题更新为该切片值', async () => {
+    const phase: Phase = {
+      load_densities: [5], dc_penetrations: [.5],
+      best_sequence_grid: [['DC']], best_system_grid: [['DC']], dc_advantage_pct_grid: [[8]],
+    }
+    const data = shallowRef<Sensitivity>({
+      phase_2d: { ...phase, y_axis: 'dc_converter_cost_scale', y_values: [.45] },
+      curve_1d: { dc_penetration: .5, dc_converter_cost_scale: 1, points: [] },
+    })
+    const onSlice = vi.fn()
+    const host = document.createElement('div')
+    const app = createApp({
+      render: () => h(SensitivityCharts, { data: data.value, name: () => '直流序列', loading: false, error: '', grayFraction: .05, onSlice }),
+    })
+    try {
+      app.mount(host)
+      expect(host.textContent).toContain('换流造价系数 1.00×')
+      host.querySelector('.chart-target')?.dispatchEvent(new MouseEvent('click'))
+      expect(onSlice).toHaveBeenLastCalledWith('dc_converter_cost_scale', .45)
+      data.value = { ...data.value, curve_1d: { ...data.value.curve_1d, dc_converter_cost_scale: .45 } }
+      await nextTick()
+      expect(host.textContent).toContain('换流造价系数 0.45×')
+      data.value = { ...data.value, phase_2d: phase }
+      await nextTick()
+      expect(host.textContent).toContain('直流占比 50%')
+      host.querySelector('.chart-target')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }))
+      expect(onSlice).toHaveBeenLastCalledWith('dc_penetration', .5)
+    } finally {
+      app.unmount()
+    }
   })
 })
 

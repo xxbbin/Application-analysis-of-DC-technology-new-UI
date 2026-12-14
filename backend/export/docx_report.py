@@ -9,7 +9,7 @@ from docx.shared import Cm, Pt, RGBColor
 
 from backend.core.schemas import HYBRID, PERSPECTIVES, EvaluationResult, PlanningRequest
 from backend.core.spec_loader import default_spec
-from .excel_export import LEDGER_NOTES, SOURCE_NAMES
+from .excel_export import DIMENSIONS, LEDGER_NOTES, SOURCE_NAMES, network_economic_rows
 from .geojson_export import HYBRID_MODE_NAMES, HORIZONS, HORIZON_NAMES, PERSPECTIVE_NAMES, selected_network
 
 TITLE = "区域交直流技术应用研判与电压等级序列选型计算书"
@@ -22,7 +22,6 @@ HEADINGS = (
     "六、跨片区联络与多标准惩罚明细",
     "七、点状直流直供示范节点",
 )
-DIMENSIONS = ("站建", "线建", "运维", "网损及可靠性", "接口及联络等调整", "多标准")
 
 
 def _table(doc, headers, rows):
@@ -122,13 +121,11 @@ def _economics(doc, result, kb):
         h = getattr(result, period)
         doc.add_heading(HORIZON_NAMES[period], level=2)
         rows = []
-        for p in PERSPECTIVES:
-            for label, mode in (("统一", h.best_unified), ("分区", h.best_partitioned)):
-                plan = mode[p]
-                if plan:
-                    c = plan.costs.components(p).breakdown_6d
-                    rows.append((PERSPECTIVE_NAMES[p], _seq(plan.sequence_id, kb) if label == "统一" else label,
-                                 *(_number(getattr(c, key)) for key in type(c).model_fields), _number(c.total_wan_yr)))
+        for perspective, title, plan in network_economic_rows(h, kb):
+            ledger = plan.costs.components(perspective).breakdown_6d
+            rows.append((PERSPECTIVE_NAMES[perspective], title,
+                         *(_number(getattr(ledger, key)) for key in type(ledger).model_fields),
+                         _number(ledger.total_wan_yr)))
         doc.add_paragraph("全域候选六维费用，单位为万元/年。")
         _table(doc, ("口径", "全域方案", *DIMENSIONS, "总年费"), rows)
         zone_rows = []

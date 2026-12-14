@@ -1,6 +1,6 @@
 ﻿<script setup lang="ts">
 import { computed } from 'vue'
-import { ledgerRows, num, parityReduction, pct, perspectiveLabels, perspectives, planTitle, recommendedPlan } from '../presentation'
+import { ledgerRows, num, parityReduction, pct, perspectiveLabels, perspectives, planModeLabel, planTitle, recommendedPlan } from '../presentation'
 import type { NetworkPlan, Period, Perspective } from '../types'
 
 const props = defineProps<{
@@ -8,6 +8,7 @@ const props = defineProps<{
   ranking: { id: string; plan: NetworkPlan }[]; selected?: { id: string; plan: NetworkPlan }
 }>()
 const emit = defineEmits<{ perspective: [Perspective]; plan: [string] }>()
+const cards = computed(() => perspectives.map(key => ({ key, plan: recommendedPlan(props.period, key) })))
 const ledger = computed(() => props.selected ? ledgerRows(props.selected.plan.costs, props.perspective) : [])
 const parity = computed(() => parityReduction(props.scale, props.period.zones[props.zoneId]?.breakeven_dc_cost_scale[props.perspective]))
 </script>
@@ -15,10 +16,10 @@ const parity = computed(() => parityReduction(props.scale, props.period.zones[pr
 <template>
   <section class="ledger-panel stack">
     <div class="ledger-cards">
-      <button v-for="key in perspectives" :key="key" class="ledger-card" :aria-pressed="key === perspective" @click="emit('perspective', key)">
+      <button v-for="{ key, plan } in cards" :key="key" class="ledger-card" :aria-pressed="key === perspective" @click="emit('perspective', key)">
         <span>{{ perspectiveLabels[key] }}</span>
-        <strong>{{ num(recommendedPlan(period, key)?.costs[key]) }}</strong>
-        <small>{{ period.recommended_mode[key] === 'unified' ? '全域统一' : period.recommended_mode[key] === 'partitioned' ? '分区差异化' : '无可行方案' }}</small>
+        <strong class="ledger-amount">{{ num(plan?.costs[key]) }} <small>万元/年</small></strong>
+        <small>{{ planModeLabel(plan) }}</small>
       </button>
     </div>
     <p class="parity-note">{{ period.zones[zoneId]?.zone.zone_name || '当前片区' }} · 平价所需换流造价降幅 <strong>{{ pct(parity) }}</strong></p>

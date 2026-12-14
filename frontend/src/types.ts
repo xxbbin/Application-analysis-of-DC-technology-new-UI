@@ -18,6 +18,7 @@ export type Settings = {
   discount_rate?: number | null
   electricity_price_yuan_per_kwh?: number | null
   dc_converter_cost_scale?: number | null
+  candidate_sequence_ids?: string[] | null
 }
 export interface Grid {
   zone_id: string
@@ -189,6 +190,13 @@ export interface PointDCRecommendation {
   ac_equipment: PointDCEquipment
   point_dc_equipment: PointDCEquipment
   reason: string
+  delta_station_wan_yr?: number
+  delta_om_wan_yr?: number
+  delta_loss_wan_yr?: number
+  delta_interface_wan_yr?: number
+  delta_pv_loss_wan_yr?: number
+  delta_pv_inverter_wan_yr?: number
+  delta_equip_investment_wan?: number
 }
 export interface Candidate {
   sequence_id: string; feasible: boolean; costs: Costs | null; layers: Layer[]; hybrid_split: Hybrid | null
@@ -210,6 +218,9 @@ export interface NetworkPlan {
     spare_wan_yr?: number; om_wan_yr?: number; boundary_wan_yr?: number; boundary_reliability_wan_yr?: number
   }
   costs: Costs
+  static_total_investment_wan?: number
+  point_dc_count?: number
+  point_dc_saving_wan_yr?: number
 }
 export interface Period {
   point_dc_recommendations: PointDCRecommendation[]
@@ -223,6 +234,7 @@ export interface Period {
   unified_rankings_by_perspective?: Record<Perspective, NetworkPlan[]>
   best_unified: Record<Perspective, NetworkPlan | null>
   best_partitioned: Record<Perspective, NetworkPlan | null>
+  point_dc_combined_plan?: Partial<Record<Perspective, NetworkPlan | null>>
   recommended_mode: Record<Perspective, 'unified' | 'partitioned' | null>
 }
 export interface Evaluation { project_name: string; near: Period; far: Period; perspective: Perspective }
@@ -269,11 +281,16 @@ export interface Basemap {
   tk: string; imagery: boolean; url: string; layer: string; matrixSet: string; projection: string
   wmtsStyle: string; wmtsFormat: string; wmtsEncoding: 'KVP' | 'REST'; matrixIds: string; resolutions: string; origin: string
 }
+export type PhaseYAxis = 'dc_penetration' | 'dc_converter_cost_scale'
 export interface Phase {
   load_densities: number[]; dc_penetrations: number[]
   best_sequence_grid: (string | null)[][]; best_system_grid: (string | null)[][]; dc_advantage_pct_grid: (number | null)[][]
+  y_axis?: PhaseYAxis; y_values?: number[]; dc_converter_cost_scales?: number[]
 }
 export interface CurvePoint {
   load_density_mw_km2: number; costs_by_sequence_wan_km2_yr: Record<string, number | null>; best_sequence_id: string | null
 }
-export interface Sensitivity { phase_2d: Phase; curve_1d: { dc_penetration: number; points: CurvePoint[] } }
+export interface Sensitivity {
+  phase_2d: Phase
+  curve_1d: { dc_penetration: number; dc_converter_cost_scale?: number | null; points: CurvePoint[] }
+}

@@ -186,11 +186,17 @@ def hybrid_geometry_candidates(zone, request, kb, projection=None):
 def hybrid_networks(zone, request, kb, projection=None, *, geometry_candidates=None) -> list[HybridNetwork]:
     if not zone.parcels:
         return []
+    selected = request.candidate_sequence_ids
+    ac_backbones = [
+        sequence for sequence in kb.sequences
+        if sequence.system_type == "AC" and (not selected or sequence.sequence_id in selected)
+    ]
+    if not ac_backbones:
+        return []
     if geometry_candidates is None:
         geometry_candidates = hybrid_geometry_candidates(zone, request, kb, projection)
     if not geometry_candidates:
         return []
-    ac_backbones = [kb.sequence(key) for key in ("AC_110_10_04", "AC_110_20_04", "AC_35_10_04")]
     dc_mv, dc_lv = kb.sequence("DC_10_0375").layers
     vsc = kb.hybrid_vsc_defaults
     vsc_layer = VoltageLayerSpec.model_validate({

@@ -1,14 +1,23 @@
 ﻿<script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { densityLabels, num } from '../presentation'
-import { planningNature, settingsValues } from '../state'
-import type { Nature, PlanningRequest, Settings, Spec } from '../types'
+import { pearlRiverDeltaSequenceIds, planningNature, settingsValues, type SettingsSpec } from '../state'
+import type { Nature, PlanningRequest, Settings } from '../types'
 
-const props = defineProps<{ request: PlanningRequest; spec: Spec; pending: boolean; error: string }>()
+const props = defineProps<{ request: PlanningRequest; spec: SettingsSpec; pending: boolean; error: string }>()
 const emit = defineEmits<{ apply: [Settings, Nature | 'source']; close: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const values = ref(settingsValues(props.spec, props.request))
 const nature = ref(planningNature(props.request))
+const sequenceIds = props.spec.sequence_catalog.map(row => row.sequence_id)
+const selectedSequences = computed({
+  get: () => values.value.candidate_sequence_ids ?? sequenceIds,
+  set: (ids: string[]) => {
+    if (ids.length) values.value.candidate_sequence_ids = ids.length === sequenceIds.length ? null : ids
+  },
+})
+const isPearlRiverDelta = computed(() => selectedSequences.value.length === pearlRiverDeltaSequenceIds.length
+  && pearlRiverDeltaSequenceIds.every(id => selectedSequences.value.includes(id)))
 onMounted(() => dialog.value?.showModal())
 </script>
 
@@ -16,6 +25,23 @@ onMounted(() => dialog.value?.showModal())
   <dialog ref="dialog" class="dialog settings-drawer" aria-label="参数设置" @cancel.prevent="!pending && emit('close')">
     <header class="panel-heading"><h2>参数设置</h2><button :disabled="pending" @click="emit('close')">关闭</button></header>
     <form class="panel-content stack" @submit.prevent="emit('apply', { ...values }, nature)">
+      <fieldset class="sequence-settings stack" :disabled="pending" aria-describedby="sequence-selection-hint">
+        <legend>候选电压序列</legend>
+        <div class="row-actions">
+          <button type="button" :aria-pressed="isPearlRiverDelta"
+            @click="selectedSequences = [...pearlRiverDeltaSequenceIds]">珠三角城网（不含 35kV）</button>
+          <button type="button" :aria-pressed="values.candidate_sequence_ids == null"
+            @click="values.candidate_sequence_ids = null">全部序列</button>
+        </div>
+        <label v-for="sequence in spec.sequence_catalog" :key="sequence.sequence_id" class="check">
+          <input v-model="selectedSequences" type="checkbox" :value="sequence.sequence_id"
+            :disabled="selectedSequences.length === 1 && selectedSequences.includes(sequence.sequence_id)" />
+          <span>{{ sequence.name }}</span>
+        </label>
+        <small id="sequence-selection-hint" class="muted" aria-live="polite">
+          {{ selectedSequences.length === 1 ? '至少保留 1 条候选序列。' : '已勾选 ' + selectedSequences.length + ' 条候选序列。' }}
+        </small>
+      </fieldset>
       <div class="settings-grid">
         <label>情景<select v-model="values.scenario">
           <option value="conservative">保守</option><option value="baseline">基准</option><option value="optimistic">乐观</option>

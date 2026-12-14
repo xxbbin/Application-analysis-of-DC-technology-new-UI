@@ -244,6 +244,39 @@ class M2APITests(unittest.TestCase):
         self.assertTrue(any(val is not None for row in phase["best_sequence_grid"] for val in row))
         self.assertTrue(any(pt["costs_by_sequence_wan_km2_yr"]["AC_110_10_04"] > 0 for pt in curve["points"]))
 
+    def test_sensitivity_axes_and_curve_slices_with_candidate_filter(self):
+        excluded = "AC_35_10_04"
+        selected = [row["sequence_id"] for row in self.spec["sequence_catalog"] if row["sequence_id"] != excluded]
+        request = {**self.spec["benchmark"], "candidate_sequence_ids": selected}
+        for perspective in PERSPECTIVES:
+            with self.subTest(perspective=perspective):
+                result = self.body(self.client.post("/api/sensitivity", json={
+                    "planning_request": request, "perspective": perspective, "dc_penetration": .5,
+                    "load_densities": [2, 5, 10], "densities_mw_km2": [2, 5, 10],
+                    "dc_converter_cost_scale": .3,
+                }))
+                phase, curve = result["phase_2d"], result["curve_1d"]
+                self.assertEqual(curve["dc_penetration"], .5)
+                self.assertEqual(curve["dc_converter_cost_scale"], .3)
+                self.assertNotIn(excluded, {key for row in phase["best_sequence_grid"] for key in row})
+                self.assertTrue(all(set(point["costs_by_sequence_wan_km2_yr"]) == set(selected) for point in curve["points"]))
+                if perspective == SOCIAL:
+                    self.assertEqual(phase["y_axis"], "dc_penetration")
+                    self.assertEqual(phase["y_values"], phase["dc_penetrations"])
+                else:
+                    self.assertEqual(phase["y_axis"], "dc_converter_cost_scale")
+                    self.assertEqual(phase["y_values"], [.3, .45, .6, .75, .9, 1.05, 1.2])
+                    self.assertEqual(phase["y_values"], phase["dc_converter_cost_scales"])
+                    self.assertIn("DC", phase["best_system_grid"][0])
+                    self.assertEqual(phase["best_sequence_grid"][0], [point["best_sequence_id"] for point in curve["points"]])
+        custom = self.body(self.client.post("/api/sensitivity", json={
+            "perspective": SOCIAL, "y_axis": "dc_converter_cost_scale", "dc_converter_cost_scales": [.45, .9],
+            "dc_converter_cost_scale": .45, "dc_penetration": .8, "load_densities": [5], "densities_mw_km2": [5],
+        }))
+        self.assertEqual(custom["phase_2d"]["y_values"], [.45, .9])
+        self.assertEqual(custom["curve_1d"]["dc_penetration"], .8)
+        self.assertEqual(custom["phase_2d"]["best_sequence_grid"][0][0], custom["curve_1d"]["points"][0]["best_sequence_id"])
+
     def test_hengqin_real_pdf_http_and_office_exports(self):
         start = perf_counter()
         content = SAMPLE.read_bytes()
@@ -262,7 +295,10 @@ class M2APITests(unittest.TestCase):
         self.assertTrue(20 <= stats["supply_area_km2"] <= 35)
         self.assertEqual(stats["grid_count"], 16)
         self.assertTrue(any(f["properties"]["land_code"] == "E1" for f in analyzed["parcels"]["features"]))
-        request = analyzed["planning_request"]
+        excluded = "AC_35_10_04"
+        request = {**analyzed["planning_request"], "candidate_sequence_ids": [
+            row["sequence_id"] for row in self.spec["sequence_catalog"] if row["sequence_id"] != excluded
+        ]}
         tick = perf_counter()
         evaluated = self.body(self.client.post("/api/evaluate", json=request))
         evaluate_elapsed = perf_counter() - tick
@@ -271,6 +307,12 @@ class M2APITests(unittest.TestCase):
         for period in ("near", "far"):
             horizon = evaluated[period]
             self.assertEqual(len(horizon["zones"]), 16)
+            for zone in horizon["zones"].values():
+                for candidates in zone["candidates_by_perspective"].values():
+                    self.assertNotIn(excluded, candidates)
+                    split = candidates[HYBRID]["hybrid_split"]
+                    if split:
+                        self.assertNotEqual(split["ac_backbone_sequence_id"], excluded)
             rows = [*horizon["unassigned_parcels"], *(p for z in horizon["zones"].values() for p in z["zone"]["parcels"])]
             water = [p for p in rows if p["code"] == "E1"]
             self.assertTrue(water)
@@ -292,6 +334,33 @@ class M2APITests(unittest.TestCase):
                 "point_zone_count": len({p["zone_id"] for p in recommended}),
             }
         self.assertEqual(summaries["near"]["zone_tiers"][SOCIAL], {"T0": 16})
+        far = evaluated["far"]
+        combined = far["point_dc_combined_plan"][SOCIAL]
+        self.assertEqual(combined["sequence_id"], "AC_WITH_POINT_DC")
+        self.assertEqual(combined["point_dc_count"], 138)
+        self.assertIsNone(far["point_dc_combined_plan"][PERSPECTIVES[1]])
+        self.assertIsNone(far["point_dc_combined_plan"][PERSPECTIVES[2]])
+        ranked = sorted([*far["unified_rankings"], far["best_partitioned"][SOCIAL], combined],
+                        key=lambda plan: plan["costs"][SOCIAL])
+        self.assertEqual(ranked[0], combined)
+        ac_best = next(plan for plan in ranked if plan != combined
+                       and all(key.startswith("AC_") for key in plan["zone_sequence_map"].values()))
+        self.assertEqual(combined["zone_sequence_map"], ac_best["zone_sequence_map"])
+        exact_saving = fsum(cost["saving_wan_yr"] for point in far["point_dc_recommendations"]
+                            if (cost := point["costs_by_perspective"][SOCIAL])["recommended"])
+        self.assertEqual(round(exact_saving, 2), 2265.74)
+        self.assertAlmostEqual(combined["point_dc_saving_wan_yr"], exact_saving, delta=1e-8)
+        self.assertAlmostEqual(combined["costs"][SOCIAL], ac_best["costs"][SOCIAL] - exact_saving, delta=1e-8)
+        for metric, basis in zip(PERSPECTIVES, ("social", "utility_with_rel", "utility_financial")):
+            ledger = combined["costs"][basis]
+            parts = (value for key, value in ledger["breakdown_6d"].items() if key != "total_wan_yr")
+            self.assertAlmostEqual(fsum(parts), combined["costs"][metric], delta=1e-8)
+        summaries["far"].update(
+            point_combined_rank=1, point_combined_count=combined["point_dc_count"],
+            point_combined_annual_cost_wan=round(combined["costs"][SOCIAL], 2),
+            best_ac_annual_cost_wan=round(ac_best["costs"][SOCIAL], 2),
+            point_combined_static_investment_wan=round(combined["static_total_investment_wan"], 2),
+        )
         far_zones = evaluated["far"]["zones"].values()
         feasible_hybrids = [z for z in far_zones if z["candidates"][HYBRID]["feasible"]]
         self.assertGreater(len(feasible_hybrids), 8)
@@ -328,9 +397,16 @@ class M2APITests(unittest.TestCase):
         self.assertEqual(xlsx.status_code, 200)
         workbook = self.assert_excel(xlsx.content)
         self.assertGreater(workbook[SHEET_NAMES[3]].max_row, 500)
+        label = "交流主网 + 点状直流直供（138 处）"
+        rows = [row for row in workbook[SHEET_NAMES[5]].values if row[2] == label]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][1], "全社会综合")
+        self.assertAlmostEqual(rows[0][-2], combined["costs"][SOCIAL], delta=1e-8)
         docx = self.client.post("/api/export/docx", json=request)
         self.assertEqual(docx.status_code, 200)
-        self.assert_word(docx.content, expect_hybrid=True)
+        word = self.assert_word(docx.content, expect_hybrid=True)
+        self.assertTrue(any(label == row.cells[1].text and row.cells[0].text == "全社会综合"
+                            for table in word.tables if len(table.columns) == 9 for row in table.rows))
         print("Hengqin E2E " + json.dumps({
             "parcels": stats["parcel_count"], "grid_count": stats["grid_count"],
             "supply_area_km2": stats["supply_area_km2"], "legend_classified": metadata["legend_stats"]["classified"],

@@ -1,6 +1,6 @@
 ﻿<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { hybridModeLabel, num, pct, recommendedPlan, summarizePoints, thresholdHint, tierColor, tierText } from '../presentation'
+import { hybridModeLabel, num, pct, planModeLabel, recommendedPlan, summarizePoints, thresholdHint, tierColor, tierText } from '../presentation'
 import type { Evaluation, Horizon, Period, Perspective, PointDCRecommendation } from '../types'
 import EvolutionPanel from './EvolutionPanel.vue'
 
@@ -14,7 +14,9 @@ const emit = defineEmits<{
 const social = 'social_total_wan_yr'
 const expanded = ref(false)
 const summary = computed(() => summarizePoints(props.period.point_dc_recommendations, props.perspective))
-const socialCount = computed(() => summarizePoints(props.period.point_dc_recommendations, social).count)
+const socialCount = computed(() => props.period.point_dc_recommendations.filter(point => point.costs_by_perspective[social].recommended).length)
+const userInvestment = computed(() => socialCount.value > 0 && props.period.point_dc_recommendations.every(
+  point => !point.costs_by_perspective.utility_with_rel_wan_yr.recommended))
 const counts = computed(() => {
   const zones: Record<string, number> = {}
   for (const point of summary.value.points) zones[point.zone_id] = (zones[point.zone_id] ?? 0) + 1
@@ -22,11 +24,14 @@ const counts = computed(() => {
 })
 const decision = computed(() => props.period.decisions[props.perspective])
 const network = computed(() => recommendedPlan(props.period, props.perspective))
-const conflict = computed(() => {
-  const messages = new Set([thresholdHint(decision.value, props.threshold),
-    ...Object.values(props.period.zones).map(zone => thresholdHint(zone.decisions[props.perspective], props.threshold))])
-  return [...messages].filter(Boolean)
-})
+const networkConflict = computed(() => thresholdHint(decision.value))
+const zoneConflicts = computed(() => Object.entries(props.period.zones).flatMap(([id, zone]) => {
+  const message = thresholdHint(zone.decisions[props.perspective])
+  const name = zone.zone.zone_name || id
+  return message ? [{ id, label: name.startsWith('供电片区') ? name : '供电片区 ' + name, message }] : []
+}))
+const selectedConflict = computed(() => zoneConflicts.value.find(row => row.id === props.zoneId))
+const otherConflicts = computed(() => zoneConflicts.value.filter(row => row.id !== props.zoneId))
 const visiblePoints = computed(() => expanded.value ? summary.value.points : summary.value.points.slice(0, 10))
 watch(() => [props.period, props.perspective], () => { expanded.value = false })
 </script>
@@ -36,14 +41,31 @@ watch(() => [props.period, props.perspective], () => { expanded.value = false })
     <div class="overview-grid">
       <div><span>规划总峰荷</span><strong>{{ num(period.total_load_mw) }} <small>MW</small></strong></div>
       <div><span>综合直流占比</span><strong>{{ pct(period.dc_penetration) }}</strong></div>
-      <div><span>推荐方案总年费</span><strong>{{ num(network?.costs[perspective]) }} <small>万元/年</small></strong></div>
+      <div><span>推荐方案总年费</span><strong>{{ num(network?.costs[perspective]) }} <small>万元/年</small></strong>
+        <span>{{ network?.point_dc_count ? '含 ' + network.point_dc_count + ' 处点状直供' : planModeLabel(network) }}</span>
+      </div>
       <div><span>全域研判结论</span><strong class="overview-tier" :style="{ color: tierColor(decision) }">{{ tierText(decision) }}</strong></div>
     </div>
     <EvolutionPanel :result="result" :perspective="perspective" :name="name" @inspect="(id, year) => emit('evolution', id, year)" />
-    <details v-if="conflict.length" class="inner-details threshold-details">
-      <summary>{{ pct(threshold, 0) }} 经验门槛冲突说明</summary>
-      <p v-for="message in conflict" :key="message">{{ message }}</p>
-    </details>
+    <section v-if="networkConflict || zoneConflicts.length" class="threshold-details stack">
+      <h3>{{ pct(threshold, 0) }} 经验门槛冲突说明</h3>
+      <ul v-if="networkConflict || selectedConflict" class="threshold-list">
+        <li v-if="networkConflict"><span class="threshold-badge">全域</span>{{ networkConflict }}</li>
+        <li v-if="selectedConflict">
+          <button type="button" class="threshold-badge" @click="emit('zone', selectedConflict.id)">{{ selectedConflict.label }}</button>
+          {{ selectedConflict.message }}
+        </li>
+      </ul>
+      <details v-if="otherConflicts.length">
+        <summary>查看其余 {{ otherConflicts.length }} 个片区说明</summary>
+        <ul class="threshold-list">
+          <li v-for="row in otherConflicts" :key="row.id">
+            <button type="button" class="threshold-badge" @click="emit('zone', row.id)">{{ row.label }}</button>
+            {{ row.message }}
+          </li>
+        </ul>
+      </details>
+    </section>
     <p v-if="summary.count && (decision?.tier === 'T0' || decision?.tier === 'T1')" class="point-tip">
       主网保持交流，建议在 {{ summary.count }} 处重点地块实施单点直流直供。
     </p>
@@ -64,6 +86,7 @@ watch(() => [props.period, props.perspective], () => { expanded.value = false })
     <section class="stack point-section">
       <div class="card-line"><h3>点状直流直供推荐</h3><span class="count-chip">{{ summary.count }} 处</span></div>
       <p class="point-summary">共识别 <strong>{{ summary.count }}</strong> 处推荐单点 · 预计合计年省 <strong>{{ num(summary.saving, 3) }}</strong> 万元/年</p>
+      <p v-if="userInvestment" class="point-tip">建议由用户红线内专变或综合能源项目投资，电网提供 10kV 交流接入。</p>
       <div v-if="!summary.count && perspective !== social && socialCount" class="point-tip stack">
         <p>当前口径按电网侧费用核算，暂未识别出可节省年费的单点。计入用户侧费用后有 {{ socialCount }} 处可推荐。</p>
         <button @click="emit('perspective', social)">切换全社会口径查看 {{ socialCount }} 处推荐点</button>

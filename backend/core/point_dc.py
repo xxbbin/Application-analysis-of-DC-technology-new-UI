@@ -22,7 +22,8 @@ def evaluate_point_dc_recommendations(zone, request, kb, projection=None) -> lis
     ac, dc = ACLayerSolver(kb, request, zone), DCLayerSolver(kb, request, zone)
     ac_rates = ac.rates()
     ac_annual_rate = ac_rates.station_crf + ac_rates.station_om
-    dc_annual_rate = capital_recovery_factor(dc.r, defaults.life_years) + defaults.om_rate
+    dc_crf = capital_recovery_factor(dc.r, defaults.life_years)
+    dc_annual_rate = dc_crf + defaults.om_rate
     scale = kb.cost_scale(request)
     social_perspective = PERSPECTIVES[0]
     results = []
@@ -43,11 +44,14 @@ def evaluate_point_dc_recommendations(zone, request, kb, projection=None) -> lis
         # 各组负荷按装机均分，合计损耗与代入同址总装机的结果相同。
         _, ac_loss = ac.station_losses(ac_layer, load, ac_mva, 1)
         _, dc_loss = dc.station_losses(defaults, load, dc_mva, 1)
-        ac_base = ac_annual_rate * (
-            ac_layer.station_fixed_cost_wan * penetration + ac_layer.station_capacity_cost_wan_per_mva * ac_mva
-        ) + ac_loss
+        ac_investment = ac_layer.station_fixed_cost_wan * penetration + ac_layer.station_capacity_cost_wan_per_mva * ac_mva
+        dc_capacity_cost = defaults.rectifier_capacity_cost_wan_per_mva * dc_mva
+        dc_investment = defaults.rectifier_fixed_cost_wan + dc_capacity_cost * scale
+        ac_base = ac_annual_rate * ac_investment + ac_loss
         dc_base = dc_annual_rate * defaults.rectifier_fixed_cost_wan + dc_loss
-        dc_per_scale = dc_annual_rate * defaults.rectifier_capacity_cost_wan_per_mva * dc_mva
+        dc_per_scale = dc_annual_rate * dc_capacity_cost
+        ac_interface = load * interface.ac_bus_dc_load_rectifier_wan_per_mw_yr
+        dc_interface = load * interface.dc_bus_dc_load_match_factor * interface.dc_bus_dc_load_dcdc_wan_per_mw_yr
         pv_loss, pv_inverter = pv_savings(zone, load, kb, request)
 
         comparisons = {}
@@ -55,11 +59,8 @@ def evaluate_point_dc_recommendations(zone, request, kb, projection=None) -> lis
         for perspective in PERSPECTIVES:
             ac_cost, dc_at_zero_scale = ac_base, dc_base
             if perspective == social_perspective:
-                ac_cost += load * interface.ac_bus_dc_load_rectifier_wan_per_mw_yr
-                dc_at_zero_scale += (
-                    load * interface.dc_bus_dc_load_match_factor * interface.dc_bus_dc_load_dcdc_wan_per_mw_yr
-                    - pv_loss - pv_inverter
-                )
+                ac_cost += ac_interface
+                dc_at_zero_scale += dc_interface - pv_loss - pv_inverter
             dc_cost = dc_at_zero_scale + dc_per_scale * scale
             saving = ac_cost - dc_cost
             parity = (ac_cost - dc_at_zero_scale) / dc_per_scale
@@ -85,6 +86,13 @@ def evaluate_point_dc_recommendations(zone, request, kb, projection=None) -> lis
             dc_penetration=penetration, geometry=parcel.geometry, center_lonlat=center,
             costs_by_perspective=comparisons, ac_equipment=ac_equipment, point_dc_equipment=dc_equipment,
             reason=reason,
+            delta_station_wan_yr=dc_crf * dc_investment - ac_rates.station_crf * ac_investment,
+            delta_om_wan_yr=defaults.om_rate * dc_investment - ac_rates.station_om * ac_investment,
+            delta_loss_wan_yr=dc_loss - ac_loss,
+            delta_interface_wan_yr=dc_interface - ac_interface,
+            delta_pv_loss_wan_yr=-pv_loss,
+            delta_pv_inverter_wan_yr=-pv_inverter,
+            delta_equip_investment_wan=dc_investment - ac_investment,
         ))
     return sorted(results, key=lambda point: (-point.costs_by_perspective[request.perspective].saving_wan_yr,
                                                point.parcel_id))

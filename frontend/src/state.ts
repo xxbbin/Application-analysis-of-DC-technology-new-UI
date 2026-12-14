@@ -16,9 +16,16 @@ export function withNature(request: PlanningRequest, nature: Nature): PlanningRe
   }
 }
 
-export function settingsValues(spec: Pick<Spec, 'benchmark' | 'macro_defaults'>, request?: PlanningRequest): Settings {
+export type SettingsSpec = Pick<Spec, 'benchmark' | 'macro_defaults' | 'sequence_catalog'>
+
+export const pearlRiverDeltaSequenceIds = ['AC_110_10_04', 'AC_110_20_04', 'DC_10_0375', 'DC_20_15_0375', 'HYBRID_AC_DC'] as const
+
+export function settingsValues(spec: SettingsSpec, request?: PlanningRequest): Settings {
   const baseline = spec.benchmark
   const macro = spec.macro_defaults
+  const selected = request?.candidate_sequence_ids
+  const allSelected = selected?.length === spec.sequence_catalog.length
+    && spec.sequence_catalog.every(row => selected.includes(row.sequence_id))
   return {
     scenario: request?.scenario ?? baseline.scenario,
     density_preset: request?.density_preset ?? baseline.density_preset,
@@ -29,6 +36,7 @@ export function settingsValues(spec: Pick<Spec, 'benchmark' | 'macro_defaults'>,
     dc_converter_cost_scale: request?.dc_converter_cost_scale ?? macro.dc_converter_cost_scale_default,
     electricity_price_yuan_per_kwh: request?.electricity_price_yuan_per_kwh ?? macro.electricity_price_yuan_per_kwh,
     discount_rate: request?.discount_rate ?? macro.discount_rate,
+    candidate_sequence_ids: selected?.length && !allSelected ? [...selected] : null,
   }
 }
 
@@ -37,7 +45,7 @@ export function planningNature(request: PlanningRequest): Nature | 'source' {
   return natures.size > 1 ? 'source' : natures.has('existing') ? 'existing' : 'new'
 }
 
-export function settingsChanged(spec: Pick<Spec, 'benchmark' | 'macro_defaults'>, request: PlanningRequest) {
+export function settingsChanged(spec: SettingsSpec, request: PlanningRequest) {
   const defaults = settingsValues(spec)
   const current = settingsValues(spec, request)
   return (Object.keys(defaults) as (keyof Settings)[]).some(key => current[key] !== defaults[key])

@@ -22,7 +22,7 @@ from backend.core.schemas import (
 )
 from backend.core.sensitivity import run_1d_load_density_sensitivity, run_2d_phase_diagram
 from backend.core.single_zone import (
-    compute_existing_retrofit_cost, evaluate_candidates,
+    compute_existing_retrofit_cost, evaluate_candidates, evaluate_single_zone,
 )
 from backend.core.spec_loader import default_spec, get_default_benchmark_request, normalize_code
 from backend.core.whitebox_load import calculate_parcel, prepare_zones
@@ -416,6 +416,76 @@ class M1CoreTests(unittest.TestCase):
             self.assertLess(powered.costs_by_perspective[SOCIAL].point_dc_cost_wan_yr, dc_cost)
             self.assertEqual(powered.costs_by_perspective[UTILITY], point.costs_by_perspective[UTILITY])
 
+    def test_candidate_filter_applies_to_mixed_backbones_and_infeasible_sets(self):
+        request = synthetic(p=9)
+        zone = prepare_zones(request, "far", self.kb)[0][0]
+        excluded = "AC_35_10_04"
+        self.assertTrue(any(n.detail.ac_backbone_sequence_id == excluded
+                            for n in hybrid_networks(zone, request, self.kb)))
+        request.candidate_sequence_ids = ["AC_110_10_04", "AC_110_20_04", "DC_10_0375", "DC_20_15_0375", HYBRID]
+        request.include_breakeven = True
+        networks = hybrid_networks(zone, request, self.kb)
+        self.assertEqual({n.detail.mode for n in networks}, {"shared_110kv", "dedicated_110kv"})
+        self.assertNotIn(excluded, {n.detail.ac_backbone_sequence_id for n in networks})
+        single = evaluate_single_zone(zone, request, self.kb)
+        extra_zone = SubZoneInput(zone_id="manual", area_km2=8, peak_load_mw=16, dc_penetration=.3)
+        horizon = evaluate_horizon(request.model_copy(update={"zones": [extra_zone]}), "far", self.kb)
+        for perspective in PERSPECTIVES:
+            self.assertNotIn(excluded, single.candidates_by_perspective[perspective])
+            self.assertIn(single.candidates_by_perspective[perspective][HYBRID].hybrid_split.ac_backbone_sequence_id,
+                          request.candidate_sequence_ids)
+            for result in horizon.zones.values():
+                self.assertNotIn(excluded, result.candidates_by_perspective[perspective])
+            plans = [*horizon.unified_rankings_by_perspective[perspective], horizon.best_partitioned[perspective]]
+            self.assertTrue(all(excluded not in plan.zone_sequence_map.values() for plan in plans if plan))
+
+        request.candidate_sequence_ids = [HYBRID]
+        infeasible = evaluate_horizon(request, "far", self.kb)
+        candidate = infeasible.zones[zone.zone_id].candidates[HYBRID]
+        self.assertFalse(candidate.feasible)
+        self.assertIn("交流底盘", candidate.failed_reasons[0])
+        for perspective in PERSPECTIVES:
+            self.assertIsNone(infeasible.recommended_mode[perspective])
+            self.assertIsNone(infeasible.point_dc_combined_plan[perspective])
+            self.assertEqual(infeasible.decisions[perspective].reasons[0].code, "no_feasible_plan")
+
+    def test_combined_point_dc_cost_components_and_coincidence(self):
+        components = ("station_wan_yr", "om_wan_yr", "loss_wan_yr", "interface_wan_yr",
+                      "pv_loss_wan_yr", "pv_inverter_wan_yr")
+        for coincidence in (1.0, .7):
+            with self.subTest(coincidence=coincidence):
+                request = synthetic(gamma=.15)
+                request.coincidence_factor = .9 if coincidence == .7 else coincidence
+                request.grids[0].coincidence_factor = .7 if coincidence == .7 else None
+                request.candidate_sequence_ids = ["AC_110_10_04", "AC_110_20_04"]
+                horizon = evaluate_horizon(request, "far", self.kb)
+                ac = horizon.best_unified[SOCIAL]
+                combined = horizon.point_dc_combined_plan[SOCIAL]
+                self.assertEqual(combined.sequence_id, "AC_WITH_POINT_DC")
+                self.assertEqual(combined.zone_sequence_map, ac.zone_sequence_map)
+                self.assertEqual(combined.link_results, ac.link_results)
+                self.assertEqual(combined.mix_penalty, ac.mix_penalty)
+                points = [p for p in horizon.point_dc_recommendations if p.costs_by_perspective[SOCIAL].recommended]
+                self.assertEqual(combined.point_dc_count, len(points))
+                self.assertGreater(len(points), 0)
+                for point in horizon.point_dc_recommendations:
+                    self.assertAlmostEqual(fsum(getattr(point, f"delta_{key}") for key in components),
+                                           -point.costs_by_perspective[SOCIAL].saving_wan_yr, delta=1e-8)
+                for key in components:
+                    original = getattr(ac.costs.social, key)
+                    updated = getattr(combined.costs.social, key)
+                    self.assertAlmostEqual(updated - original,
+                                           coincidence * fsum(getattr(point, f"delta_{key}") for point in points), delta=1e-8)
+                    if not key.startswith("pv_"):
+                        self.assertGreaterEqual(updated, 0)
+                self.assertAlmostEqual(combined.static_total_investment_wan - ac.static_total_investment_wan,
+                                       coincidence * fsum(p.delta_equip_investment_wan for p in points), delta=1e-8)
+                self.assertAlmostEqual(combined.point_dc_saving_wan_yr,
+                                       coincidence * fsum(p.costs_by_perspective[SOCIAL].saving_wan_yr for p in points), delta=1e-8)
+                self.check_ledger(combined.costs)
+                self.assertIsNone(horizon.point_dc_combined_plan[UTILITY])
+                self.assertIsNone(horizon.point_dc_combined_plan[FINANCIAL])
+
     def test_colocated_vsc_load_placed_on_one_main_station(self):
         zone = SubZoneInput(zone_id="main", area_km2=10, peak_load_mw=160, laying_mode="cable")
         request = PlanningRequest(zones=[zone], include_breakeven=False)
@@ -554,6 +624,8 @@ class M1CoreTests(unittest.TestCase):
             one = run_1d_load_density_sensitivity(self.kb, [4, 20], dc_penetration=.6, area_km2=8, perspective=perspective)
             two = run_2d_phase_diagram(self.kb, [4, 20], [0, .6, 1], area_km2=8, perspective=perspective)
             self.assertEqual(two.perspective, perspective)
+            self.assertEqual(two.y_axis, "dc_penetration")
+            self.assertEqual(two.y_values, two.dc_penetrations)
             self.assertEqual(len(two.best_sequence_grid), 3)
             self.assertEqual([point.best_sequence_id for point in one.points], two.best_sequence_grid[1])
             self.assertEqual(two.best_system_grid[0], ["AC", "AC"])

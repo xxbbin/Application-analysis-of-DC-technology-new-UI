@@ -1,5 +1,5 @@
 import { noDataColor, num, pct, signedPct } from './presentation'
-import type { CurvePoint, Phase } from './types'
+import type { CurvePoint, Phase, PhaseYAxis } from './types'
 
 export const plot = { left: 60, top: 14, width: 500, height: 208, right: 560, bottom: 222 }
 export const chartColors = ['#3366a1', '#00847b', '#8d56a9', '#ba611b', '#bb4667', '#5d7d20']
@@ -19,15 +19,21 @@ function intervals(values: number[], min?: number, max?: number) {
 
 export function phaseCells(phase: Phase, grayFraction: number) {
   const xs = intervals(phase.load_densities)
-  const ys = intervals(phase.dc_penetrations, 0, 1)
-  return phase.dc_penetrations.flatMap((penetration, row) => phase.load_densities.map((density, col) => {
+  const axis = phase.y_axis ?? 'dc_penetration'
+  const isCost = axis === 'dc_converter_cost_scale'
+  const values = phase.y_values?.length ? phase.y_values : (isCost ? phase.dc_converter_cost_scales ?? [] : phase.dc_penetrations)
+  const rows = values.map((value, row) => ({ value, row })).sort((a, b) => a.value - b.value)
+    .filter(({ value }, index, sorted) => index === 0 || value !== sorted[index - 1].value)
+  const coordinates = rows.map(row => row.value)
+  const ys = isCost ? intervals(coordinates) : intervals(coordinates, 0, 1)
+  return rows.flatMap(({ value, row }, index) => phase.load_densities.map((density, col) => {
     const [x1, x2] = xs[col]
-    const [y1, y2] = ys[row]
+    const [y1, y2] = ys[index]
     const sequence = phase.best_sequence_grid[row]?.[col] ?? null
     const system = phase.best_system_grid[row]?.[col] ?? ''
     const advantage = phase.dc_advantage_pct_grid[row]?.[col] ?? null
     return {
-      id: row + ':' + col, density, penetration, sequence, advantage, color: systemColors[system] ?? noDataColor,
+      id: row + ':' + col, density, axis, value, sequence, advantage, color: systemColors[system] ?? noDataColor,
       gray: advantage !== null && Math.abs(advantage) <= 100 * grayFraction + 1e-10,
       x: plot.left + x1 * plot.width, y: plot.bottom - y2 * plot.height,
       width: (x2 - x1) * plot.width, height: (y2 - y1) * plot.height,
@@ -35,8 +41,11 @@ export function phaseCells(phase: Phase, grayFraction: number) {
   }))
 }
 
+export const phaseValueLabel = (axis: PhaseYAxis, value: number, digits = 0) =>
+  axis === 'dc_converter_cost_scale' ? value.toFixed(2) + '×' : pct(value, digits)
+
 export function phaseCaption(cell: ReturnType<typeof phaseCells>[number], sequenceName: string) {
-  return num(cell.density) + ' MW/km² · ' + pct(cell.penetration) + ' · ' + sequenceName
+  return num(cell.density) + ' MW/km² · ' + phaseValueLabel(cell.axis, cell.value, 1) + ' · ' + (cell.sequence ? sequenceName : '无可行方案')
     + ' · 含直流方案费用优势 ' + signedPct(cell.advantage) + (cell.gray ? ' · 临界灰区' : '')
 }
 

@@ -895,6 +895,13 @@ class PointDCRecommendation(BaseModel):
     ac_equipment: PointDCEquipment
     point_dc_equipment: PointDCEquipment
     reason: str
+    delta_station_wan_yr: float = 0
+    delta_om_wan_yr: float = 0
+    delta_loss_wan_yr: float = 0
+    delta_interface_wan_yr: float = 0
+    delta_pv_loss_wan_yr: float = 0
+    delta_pv_inverter_wan_yr: float = 0
+    delta_equip_investment_wan: float = 0
 
 
 class SingleZoneResult(BaseModel):
@@ -929,6 +936,8 @@ class NetworkPlanResult(BaseModel):
     mix_penalty: MixPenaltyBreakdown
     costs: TriplePerspectiveCost
     static_total_investment_wan: Nonnegative
+    point_dc_count: int = 0
+    point_dc_saving_wan_yr: float = 0.0
 
 
 class MultiZoneComparisonResult(BaseModel):
@@ -940,6 +949,7 @@ class MultiZoneComparisonResult(BaseModel):
     unified_rankings_by_perspective: dict[Perspective, list[NetworkPlanResult]] = Field(default_factory=dict)
     best_unified: dict[Perspective, NetworkPlanResult | None]
     best_partitioned: dict[Perspective, NetworkPlanResult | None]
+    point_dc_combined_plan: dict[Perspective, NetworkPlanResult | None] = Field(default_factory=dict)
     recommended_mode: dict[Perspective, Literal["unified", "partitioned"] | None]
     decisions: dict[Perspective, TierDecision]
     total_area_km2: Nonnegative
@@ -967,6 +977,10 @@ class Sensitivity1DResult(BaseModel):
     dc_penetration: Fraction
     laying_mode: LayingMode
     points: list[Sensitivity1DPoint]
+    dc_converter_cost_scale: float | None = None
+
+
+SensitivityYAxis = Literal["dc_penetration", "dc_converter_cost_scale"]
 
 
 class Sensitivity2DResult(BaseModel):
@@ -976,3 +990,6 @@ class Sensitivity2DResult(BaseModel):
     best_sequence_grid: list[list[str | None]]
     best_system_grid: list[list[str | None]]
     dc_advantage_pct_grid: list[list[float | None]]
+    y_axis: SensitivityYAxis = "dc_penetration"
+    y_values: list[float] = Field(default_factory=list)
+    dc_converter_cost_scales: list[float] = Field(default_factory=list)

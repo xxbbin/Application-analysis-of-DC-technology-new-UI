@@ -1,4 +1,4 @@
-"""五张工作表的双水平年工程台账。"""
+"""双水平年工程台账。"""
 from collections import defaultdict
 from io import BytesIO
 
@@ -10,7 +10,9 @@ from backend.core.schemas import HYBRID, LOAD_ITEMS, PERSPECTIVES, EvaluationRes
 from backend.core.spec_loader import default_spec
 from .geojson_export import HYBRID_MODE_NAMES, HORIZONS, HORIZON_NAMES, PERSPECTIVE_NAMES, parcel_allocations, selected_zone
 
-SHEET_NAMES = ("参数与口径说明", "双水平年网格研判汇总", "混联分供与功率守恒", "地块白盒明细", "点状直流直供推荐")
+SHEET_NAMES = ("参数与口径说明", "双水平年网格研判汇总", "混联分供与功率守恒", "地块白盒明细",
+               "点状直流直供推荐", "全域经济比选总表")
+DIMENSIONS = ("站建", "线建", "运维", "网损及可靠性", "接口及联络等调整", "多标准")
 SOURCE_NAMES = {"manual": "人工总负荷", "platform_load": "平台总负荷", "platform_density": "平台负荷密度",
                 "catalog_density": "目录负荷密度", "excluded": "不计入负荷", "zone_mean": "片区负荷密度占位"}
 LEDGER_NOTES = {
@@ -203,6 +205,29 @@ def _paired(fields):
     return tuple(f"{label} {field}" for label in ("近期", "远期") for field in fields)
 
 
+def network_economic_rows(horizon, kb):
+    for perspective in PERSPECTIVES:
+        unified = horizon.best_unified[perspective]
+        partitioned = horizon.best_partitioned[perspective]
+        combined = horizon.point_dc_combined_plan.get(perspective)
+        if unified:
+            name = "中压交直流混联分供" if unified.sequence_id == HYBRID else kb.sequence(unified.sequence_id).name
+            yield perspective, name, unified
+        if partitioned:
+            yield perspective, "分区差异化", partitioned
+        if combined:
+            yield perspective, f"交流主网 + 点状直流直供（{combined.point_dc_count} 处）", combined
+
+
+def _network_rows(result, kb):
+    for period in HORIZONS:
+        for perspective, title, plan in network_economic_rows(getattr(result, period), kb):
+            ledger = plan.costs.components(perspective).breakdown_6d
+            yield (HORIZON_NAMES[period], PERSPECTIVE_NAMES[perspective], title,
+                   *(getattr(ledger, key) for key in type(ledger).model_fields), ledger.total_wan_yr,
+                   plan.static_total_investment_wan)
+
+
 def export_excel(result: EvaluationResult, request: PlanningRequest) -> bytes:
     workbook = Workbook()
     workbook.remove(workbook.active)
@@ -226,6 +251,11 @@ def export_excel(result: EvaluationResult, request: PlanningRequest) -> bytes:
             *(f"{PERSPECTIVE_NAMES[p]} {field}" for p in PERSPECTIVES for field in
               ("交流年费 万元", "直供年费 万元", "年节余 万元", "节余率（%）", "推荐", "平价换流系数"))),
            _point_dc_rows(result))
+    economics = _sheet(workbook, SHEET_NAMES[5],
+                       ("水平年", "口径", "全域方案", *(f"{name}（万元/年）" for name in DIMENSIONS),
+                        "总年费（万元/年）", "静态总投资（万元）"),
+                       _network_rows(result, default_spec()))
+    economics.column_dimensions["C"].width = 37
     stream = BytesIO()
     workbook.save(stream)
     return stream.getvalue()

@@ -1,9 +1,11 @@
 ﻿import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { createApp, nextTick } from 'vue'
 import canonical from '../../spec/canonical_spec.json'
-import { hybridModeLabel, planningText, perspectives, recommendedPoints, summarizePoints } from '../src/presentation'
-import { planningNature, settingsChanged, settingsValues } from '../src/state'
+import SettingsDrawer from '../src/components/SettingsDrawer.vue'
+import { hybridModeLabel, planningText, perspectives, pointInvestmentAdvice, recommendedPoints, summarizePoints } from '../src/presentation'
+import { pearlRiverDeltaSequenceIds, planningNature, settingsChanged, settingsValues } from '../src/state'
 import type { Perspective, PlanningRequest, PointDCRecommendation } from '../src/types'
 
 const [social, utility, financial] = perspectives
@@ -38,6 +40,14 @@ describe('点状直流直供', () => {
     expect(summarizePoints(rows, social).points.filter(row => row.parcel_id === 'A').map(row => row.zone_id))
       .toEqual(['east', 'west'])
   })
+  it('按全社会与电网侧综合推荐结果提示投资界面', () => {
+    expect(pointInvestmentAdvice(point('A', [2, -5, -5])))
+      .toBe('投资界面建议：全社会净省、电网侧单算不划算，建议划归用户红线内专变或综合能源投资，电网仅负责 10kV 交流电源接入。')
+    expect(pointInvestmentAdvice(point('B', [4, 3, 3])))
+      .toBe('投资界面建议：全社会与电网侧双赢，电网或用户投资均可形成经济闭环。')
+    expect(pointInvestmentAdvice(point('C', [0, -1, -1])))
+      .toBe('当前条件下建议保留常规 10/0.4kV 交流台区供电。')
+  })
 })
 
 it('中文显示两种 110kV 混联方式，并转换服务端归因与公式中的内部术语', () => {
@@ -47,8 +57,13 @@ it('中文显示两种 110kV 混联方式，并转换服务端归因与公式中
     .toBe('站内合建直降换流 (110kV/±10kV) · 独立换流站 (110kV/±10kV) · 中压混联分供 · 本地光储直流自消纳比例 · 直流分供核心区 · 常规交流供电区 · 直流占比 · 高强度远景密度 · 国标充换电修正密度 · 国标历史回归密度 · 三片区基准算例')
 })
 
+const spec = {
+  benchmark: canonical.benchmark as PlanningRequest,
+  macro_defaults: canonical.macro_defaults,
+  sequence_catalog: [...canonical.sequences, { sequence_id: 'HYBRID_AC_DC', name: '中压交直流混联分供', system_type: 'HYBRID' }],
+}
+
 it('参数标记用有效默认值比较，可识别存量片区和合法的零折现率', () => {
-  const spec = { benchmark: canonical.benchmark as PlanningRequest, macro_defaults: canonical.macro_defaults }
   expect(settingsChanged(spec, {})).toBe(false)
   expect(settingsChanged(spec, { discount_rate: 0 })).toBe(true)
   expect(settingsValues(spec, { discount_rate: 0 }).discount_rate).toBe(0)
@@ -56,6 +71,54 @@ it('参数标记用有效默认值比较，可识别存量片区和合法的零�
   const mixed = { grids: [...request.grids] }
   expect(planningNature(mixed)).toBe('source')
   expect(settingsChanged(spec, mixed)).toBe(true)
+})
+
+it('珠三角城网预设排除 35kV 并点亮参数标记，全部勾选与默认等价', () => {
+  const all = spec.sequence_catalog.map(row => row.sequence_id)
+  expect([...pearlRiverDeltaSequenceIds]).toEqual(all.filter(id => id !== 'AC_35_10_04'))
+  const request = { candidate_sequence_ids: [...pearlRiverDeltaSequenceIds] }
+  expect(settingsValues(spec, request).candidate_sequence_ids).toEqual(request.candidate_sequence_ids)
+  expect(settingsChanged(spec, request)).toBe(true)
+  expect(settingsChanged(spec, { candidate_sequence_ids: ['HYBRID_AC_DC'] })).toBe(true)
+  expect(settingsValues(spec, { candidate_sequence_ids: [...all].reverse() }).candidate_sequence_ids).toBeNull()
+  expect(settingsChanged(spec, { candidate_sequence_ids: all })).toBe(false)
+  expect(settingsChanged(spec, { candidate_sequence_ids: null })).toBe(false)
+})
+
+it('参数抽屉支持预设切换，并锁定最后一项候选序列', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const original = HTMLDialogElement.prototype.showModal
+  HTMLDialogElement.prototype.showModal = vi.fn()
+  const apply = vi.fn()
+  const app = createApp(SettingsDrawer, { request: {}, spec, pending: false, error: '', onApply: apply })
+  try {
+    app.mount(host)
+    const presets = [...host.querySelectorAll<HTMLButtonElement>('.sequence-settings button')]
+    const checkboxes = [...host.querySelectorAll<HTMLInputElement>('.sequence-settings input')]
+    expect(checkboxes).toHaveLength(6)
+    expect(host.querySelector('.sequence-settings')?.textContent).not.toMatch(/AC_110_10_04|HYBRID_AC_DC/)
+    presets[0].click()
+    await nextTick()
+    expect(checkboxes.filter(input => input.checked).map(input => input.value)).toEqual([...pearlRiverDeltaSequenceIds])
+    presets[1].click()
+    await nextTick()
+    host.querySelector('form')?.dispatchEvent(new Event('submit', { cancelable: true }))
+    expect(apply.mock.lastCall?.[0].candidate_sequence_ids).toBeNull()
+    for (const input of checkboxes.slice(1)) {
+      input.click()
+      await nextTick()
+    }
+    expect(checkboxes[0].checked).toBe(true)
+    expect(checkboxes[0].disabled).toBe(true)
+    expect(host.textContent).toContain('至少保留 1 条候选序列。')
+    host.querySelector('form')?.dispatchEvent(new Event('submit', { cancelable: true }))
+    expect(apply.mock.lastCall?.[0].candidate_sequence_ids).toEqual([checkboxes[0].value])
+  } finally {
+    app.unmount()
+    host.remove()
+    HTMLDialogElement.prototype.showModal = original
+  }
 })
 
 it('工作台和组件模板不含用户可见的内部术语', () => {

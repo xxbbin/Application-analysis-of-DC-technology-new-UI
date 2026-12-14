@@ -1,6 +1,6 @@
 ﻿<script setup lang="ts">
 import { ref, watch } from 'vue'
-import { horizons, loadItemLabels, loadSources, num, pct, periodLabels, perspectiveLabels, perspectives, signedPct } from '../presentation'
+import { horizons, loadItemLabels, loadSources, num, pct, periodLabels, perspectiveLabels, perspectives, pointInvestmentAdvice, signedPct } from '../presentation'
 import type { Allocation } from '../spatial'
 import type { Horizon, ParcelInput, Perspective, PointDCRecommendation } from '../types'
 
@@ -53,6 +53,7 @@ function override() {
           <div><dt>平价换流系数</dt><dd>{{ num(point.costs_by_perspective[key].breakeven_dc_cost_scale, 3) }}</dd></div>
         </dl>
       </div>
+      <p class="point-tip">{{ pointInvestmentAdvice(point) }}</p>
     </section>
     <p v-if="selected.parcel.cooling_removed_mw || selected.parcel.cooling_received_mw || selected.parcel.cooling_unassigned_mw" class="notice">
       集中供冷转出 {{ num(selected.parcel.cooling_removed_mw, 3) }} MW · 接收 {{ num(selected.parcel.cooling_received_mw, 3) }} MW · 未转出 {{ num(selected.parcel.cooling_unassigned_mw, 3) }} MW
