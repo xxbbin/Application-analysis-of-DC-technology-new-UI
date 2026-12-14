@@ -70,3 +70,11 @@ it('工作台和组件模板不含用户可见的内部术语', () => {
     expect(template, view).not.toMatch(forbidden)
   }
 })
+
+it('地图容器形成独立定位与裁剪上下文，绝不遮挡右侧结论工作区', () => {
+  const css = readFileSync(join(process.cwd(), 'src', 'styles.css'), 'utf8')
+  const mapFrameRule = css.match(/\.map-frame\s*\{([^}]+)\}/)?.[1] ?? ''
+  expect(mapFrameRule).toMatch(/position\s*:\s*relative/)
+  expect(mapFrameRule).toMatch(/overflow\s*:\s*hidden/)
+  expect(mapFrameRule).toMatch(/isolation\s*:\s*isolate/)
+})

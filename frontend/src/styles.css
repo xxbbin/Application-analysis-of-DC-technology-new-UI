@@ -235,7 +235,8 @@ tbody tr:last-child td { border-bottom: none; }
   position: absolute; z-index: 4; top: 61px; left: 22px; max-width: min(580px, calc(100% - 44px));
   box-shadow: 0 3px 16px #19354c2b; border-radius: 5px;
 }
-.work-area, .results-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.work-area, .results-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.results-pane { position: relative; z-index: 2; }
 .map-heading, .result-tabs { border-bottom: 1px solid var(--line); }
 .workspace-tabs { display: flex; align-items: stretch; gap: 4px; padding: 0 8px; background: #fff; border-radius: 7px 7px 0 0; }
 .workspace-tabs button {
@@ -245,8 +246,8 @@ tbody tr:last-child td { border-bottom: none; }
 .workspace-tabs button[aria-pressed="true"] { background: #eef6fa; border-color: #167b85; color: #0f5263; }
 .workspace-tabs button:hover { background: #eef6fa; }
 .result-tabs button { flex: 1; }
-.map-section { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.map-frame { flex: 1; min-height: 0; }
+.map-section { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.map-frame { position: relative; isolation: isolate; overflow: hidden; flex: 1; min-height: 0; background: #e5eff6; }
 .map-viewport { position: absolute; inset: 0; width: 100%; height: 100%; }
 .map-empty {
   position: absolute; top: 46%; left: 50%; transform: translate(-50%, -50%);
@@ -338,6 +339,7 @@ tbody tr:last-child td { border-bottom: none; }
   .workbench { height: auto; }
   .workspace-grid { display: flex; flex-direction: column; }
   .map-pane { min-height: 440px; }
+  .map-frame { min-height: 360px; }
   .results-scroll { overflow: visible; scrollbar-gutter: auto; }
   .chart-dialog .chart-grid { grid-template-columns: minmax(0, 1fr); }
 }
