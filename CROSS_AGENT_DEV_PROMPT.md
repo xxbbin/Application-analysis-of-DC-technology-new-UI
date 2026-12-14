@@ -1,86 +1,131 @@
-# 跨智能体接手开发与验收通用 Prompt（V1.0）
+# 跨智能体接手开发与验收通用 Prompt（V1.3）
 
-> 适用于 Codex / Antigravity / Claude Code 等任意代码智能体在本工作区接力推进开发。
+> 适用于 **Codex / Antigravity / Claude Code / Cursor** 等任意代码智能体在仓库 `https://github.com/xxbbin/Application-analysis-of-DC-technology` 接力开展迭代开发、联调与验收把关。
 
 ---
 
-## 通用前置上下文（每次派发必带）
+## 一、仓库地图与接手必读顺序
+
+接手任意任务前，请按以下顺序通读权威文档（先读再动代码）：
+
+1. **`SPEC.md`**（V1.3 权威技术规格书：产品架构、物理模型、参数契约、接口、前端交互与验收红线）
+2. **`AGENTS.md`**（不可逾越的开发红线与回归守卫清单）
+3. **`CONTEXT_SNAPSHOT.md`**（最新验收基线、实测数值、性能指标与已落地架构）
+4. **`spec/canonical_spec.json`**（单一权威参数真源 v1.2.0）
+5. **`README.md`**（安装启动、平台 GeoJSON 对接协议与导出说明）
+
+核心代码目录速览：
+- `backend/core/`：统一计算引擎（`whitebox_load.py`、`layer_solvers.py`、`hybrid_solver.py`、`point_dc.py`、`single_zone.py`、`multi_zone.py`、`judge.py`、`sensitivity.py`、`schemas.py`、`finance.py`、`projection.py`、`spec_loader.py`）
+- `backend/ingest/`：三路输入解析（`platform_adapter.py`、`plan_parser.py`、`cad_dxf.py`、`llm_vision.py`、`geo_transform.py`、`tianditu_proxy.py`）
+- `backend/export/`：专业导出（`geojson_export.py`、`excel_export.py` 六表、`docx_report.py` 七章）
+- `backend/app.py`：FastAPI 同源服务（默认监听 `127.0.0.1:8530`）
+- `frontend/src/`：Vue 3 + TypeScript + OpenLayers 工作台（`App.vue`、`state.ts`、`presentation.ts`、`charts.ts`、`spatial.ts`、`basemap.ts`、`styles.css`、`components/*.vue`）
+- `backend/tests/`（当前 32 项测试）与 `frontend/tests/`（当前 37 项 Vitest 测试）
+
+---
+
+## 二、通用前置上下文（每次派发智能体必带）
+
+将以下模板复制到任意智能体的系统/任务 Prompt 开头，并在底部附上本次具体需求：
 
 ```text
-你是「区域交直流技术应用研判与电压等级序列规划工作台（dc-planning-workbench）」的主力开发工程师。
-工作区根目录：C:\Users\Administrator\.gemini\antigravity\scratch\dc-planning-workbench
-请先完整阅读本目录下的 SPEC.md、AGENTS.md 和 CONTEXT_SNAPSHOT.md。
+你是「区域交直流技术应用研判与电压等级序列规划工作台（Application-analysis-of-DC-technology）」的主力全栈/算法工程师。
+请先完整阅读本仓库根目录的 SPEC.md、AGENTS.md 和 CONTEXT_SNAPSHOT.md，再查看目标模块的现有实现与测试。
 
 不可逾越的红线：
-1. 严禁修改冻结参考仓库（DC-permeability-thermal-map、voltage-tools），如需复用其常量、CV 识图或前端样式参考，仅做只读查阅并在本工作区内重构落地。
-2. 所有计算参数统一收敛于 spec/canonical_spec.json（单一权威源）。
-3. 本工作区 Python 解释器为：C:\Users\Administrator\.gemini\antigravity\scratch\dc-planning-workbench\.venv\Scripts\python.exe；Node 工具请使用 npm.cmd。
-4. 严格执行 SPEC.md 中的全部物理守恒、三口径、M1 混联分供、双水平年与自动化验收红线，严禁造假、mock 绕过或省略测试。
-5. 完成后请给出：修改/新增文件清单、实测测试命令与结果、关键数值校验摘要、遗留边界。
+1. 仅在本仓库内修改文件；如环境存在参考仓库（DC-permeability-thermal-map、voltage-tools），严禁写入或反向依赖。
+2. 所有计算与设备参数唯一权威源为 spec/canonical_spec.json（v1.2.0），禁止在代码里硬编码重复参数。
+3. 严守物理与财务守恒：
+   - 严禁篡改既有设备单价去硬凑直流推荐；
+   - 三口径（全社会综合 / 电网侧综合 / 电网侧纯财务）六维年费求和误差 < 1e-8；
+   - 静态初投资三分项（站点 + 线路 + 跨区联络 == 静态总投资）求和误差 < 1e-8，且绝不与等年值流量（万元/年）混加；
+   - 点状直流与中压混联严禁纳入低基数用地（G1/G3/ROAD），shared_110kv 严禁搭车 AC_35_10_04；
+   - 如涉及缓存优化，缓存命中结果必须与冷算保持 < 1e-8 数值等价，且不得污染缓存状态。
+4. 严守前端交互红线：
+   - 首次打开页面仅拉取 /api/spec，呈现干净空白主工作台，严禁自动调用 /api/evaluate 加载内置演示；
+   - 保持零公网 CDN（scripts/check-dist.mjs 必须通过）；
+   - 页面可见 .vue 模板严禁出现 M1-a / M1-b / γ_pv / Ω_DC / λ / v8_high_intensity / V8 等内部代号；
+   - 地图容器保持独立定位裁剪上下文（position: relative; overflow: hidden; isolation: isolate;），绝不遮挡右栏点击；
+   - .zone-list 保持纵向 flex 滚动且 .zone-card 保持 flex: 0 0 auto，避免卡片被压扁截断。
+5. 环境约定（Windows PowerShell 5.1）：
+   - Python 使用 .\.venv\Scripts\python.exe；Node/NPM 使用 npm.cmd；不要使用 bash 专属语法（&&、||、rm -rf、head/tail）；
+   - 本地 HTTP 联调请使用独立空闲端口（如 8531），并用 httpx.Client(trust_env=False) 绕过系统代理；切勿杀掉用户正在使用的 8530 服务；
+   - 严格禁止修改或绕过既有测试断言，新增功能必须补齐单测与回归测试。
+6. 交付前必须完整运行并报告：
+   - .\.venv\Scripts\python.exe -m unittest discover -s backend\tests -t . -v
+   - frontend 下 npm.cmd run typecheck、npm.cmd run test、npm.cmd run build
+   - 修改文件清单、实测测试结果、关键数值校验摘要及遗留边界说明。
+
+---
+本次开发任务：
+<在此填写具体需求与验收标准>
 ```
 
 ---
 
-## 分阶段执行 Prompt
+## 三、分场景专用派发模板
 
-### 阶段 M1：权威参数契约 + Python 统一计算核心（含 M1 交直流混联求解器）
+### 模板 A：核心算法 / 参数契约 / 导出迭代
 
 ```text
-请严格按照 SPEC.md 与 AGENTS.md，完成 M1 里程碑的全部交付：
-1. 生成 spec/canonical_spec.json：
-   - 合并完整 63 类用地白盒五分项参数（逐项校对 fixtures/word-parameters.json，零误差）、8 组混合用地、80+ 别名；
-   - 实现 v8_high_intensity / gb50293_ev_adjusted（修复 S4/S41=10.0、S42=6.0）/ gb50293_raw 三档密度预设，并附每类用地 land_cost_factor / reliability_level / laying_mode / is_void_barrier；
-   - 收纳 V8 全部 8 组导线库、5 条纯制式序列、新增 HYBRID_AC_DC 10kV/±10kV 模块化 VSC 参数、pv_dc_defaults 与经济默认参数。
-2. 实现 backend/core/ 全部核心模块：
-   - spec_loader.py、schemas.py、projection.py（CGCS2000 经纬度 ↔ 米制平面投影与 Shapely 面积/相交/多边形边缘净距）；
-   - whitebox_load.py（四级负荷优先级 manual > platform_load > platform_density > catalog_density、五分项白盒、混合用地、U14 集中供冷联动、U31 远期 <=15%、片区同时率）；
-   - finance.py、layer_solvers.py（重构 AC/DC 求解器，支持 110/10kV 主变电站与 10kV 馈线解耦定容以严格满足 M1-a 功率守恒）；
-   - hybrid_solver.py（完整实现 M1 高直核地块剥离、低基数过滤、孤远飞地剪枝、真实边缘净距 MST + 单极核专线、M1-a 10kV 同址挂 VSC 计入 110kV 主变守恒 & M1-b 110kV 独立站自动比选、局域双制式运维、光储自消纳 γ_pv 变换链降损）；
-   - single_zone.py（修复存量改造费按制式与实际直流改造容量区分、三口径核算 social / utility_with_rel / utility_financial、平价换流造价系数二分反算）；
-   - multi_zone.py（全域统一 vs 分区差异化、跨网格边缘净距 MST 联络、多标准惩罚、near+far 双水平年联算）；
-   - judge.py（T0~T3 四档研判 + ±5% 灰区 + 30% 经验门槛冲突自动中文归因）；
-   - sensitivity.py（一维负荷密度包络曲线 + 二维临界相图，支持全社会/电网口径切换）。
-3. 编写完备的 backend/tests/test_m1_core.py（覆盖全部白盒回归、U14 供冷守恒、U31 上限、S41/S42 密度修复、M1-a 110kV 主变功率守恒、低基数 G1/G3/ROAD 绝不入极核、存量改造费制式区分、三口径加总守恒、γ_pv 单调降费且不减峰荷装机、集聚片区触发 T2 而弥散片区退回 T1、V8 三片区基准算例与敏感性相图）。
-4. 使用本工作区 .venv 运行全部 unittest，确保 100% 通过。
+[附上方“通用前置上下文”]
+
+本次任务属于【后端核心算法与导出迭代】：
+目标：<描述新增物理模型、经济指标、求解优化或导出表格/章节需求>
+
+执行要求：
+1. 如涉及新参数，先核对是否需要写入 spec/canonical_spec.json 并在 backend/core/schemas.py 补充强类型校验，保持旧请求向后兼容。
+2. 如涉及算法改动，优先基于业界权威模型（Willis / CIGRE TB 793 & 875 / GB/T 35727 / T/CABEE 030-2022），在 SPEC.md 同步更新公式说明，并给出双水平年与三口径的守恒断言（< 1e-8）。
+3. 如涉及性能或缓存优化，必须编写“冷算 vs 缓存命中等价性单测”与缓存失效边界单测，并在横琴真实样本 samples/横琴土地利用规划图_2024_2035.pdf 上实测耗时。
+4. 如涉及成果字段变动，同步核对 GeoJSON / Excel 六表 / Word 七章导出逻辑与对应断言（Excel 断言请按第 2 行表头名匹配，避免硬编码易碎列下标）。
+5. 完整跑通 backend/tests 全部用例（当前基线 32 项）及前端联调构建。
 ```
 
-### 阶段 M2：双入口数据解析 + FastAPI 后端服务 + 专业成果导出
+### 模板 B：前端交互 / 地图 GIS / 可视化迭代
 
 ```text
-请严格按照 SPEC.md 与 AGENTS.md，在已通过验收的 M1 基础上完成 M2 里程碑：
-1. 实现 backend/ingest/：
-   - platform_adapter.py（入口 A：解析同事平台 GeoJSON/JSON，支持地块 total_load_kw 与 load_density_mw_km2/kw_m2/w_m2，校验 CGCS2000 坐标，显式 zone_id 优先 + 几何相交面积分摊兜底，未归属地块提示）；
-   - plan_parser.py & cad_dxf.py（入口 B1：参考冻结仓库成熟逻辑独立实现 PDF/JPG/PNG CV+RapidOCR 离线图例定类、比例尺识别、障碍感知自然片区聚类，以及 ezdxf DXF 解析与像素↔CGCS2000 仿射变换，统一输出标准地块+网格米制/经纬度结构）；
-   - llm_vision.py（入口 B1 可选：OpenAI 兼容多模态视觉大模型探针与协同识图，API Key 不落盘）；
-   - tianditu_proxy.py（严格遵守 V1.1.1 三铁律：非浏览器服务端 UA、ProxyHandler({}) 绕过系统代理、/v2/administrative 兼容 WKT）。
-2. 实现 backend/export/：
-   - geojson_export.py（导出含地块明细、网格四档研判、M1 剥离直流子网多边形与 MST 专线 LineString 几何的标准 GeoJSON）；
-   - excel_export.py（4 工作表专业 .xlsx：口径参数说明 / 双水平年三口径网格研判汇总 / M1 混联极核拆解 / 全地块明细）；
-   - docx_report.py（工程版 .docx 计算书：结论摘要、双水平年演进建议、三口径费用对比、M1 混联极核与 MST 说明、分层站/线/压降/N-1 白盒追踪）。
-3. 实现 backend/app.py（FastAPI，默认端口 8530，实现 SPEC 全部 /api/* 路由，并同源托管 frontend/dist 静态文件）。
-4. 编写 backend/tests/test_m2_api_e2e.py（含同事平台模拟包 E2E、手工片区 E2E、真实横琴 PDF samples/横琴土地利用规划图_2024_2035.pdf E2E、Excel/Word/GeoJSON 导出结构校验、天地图代理三铁律 Mock 校验），并运行全量后端测试 100% 通过。
+[附上方“通用前置上下文”]
+
+本次任务属于【前端交互与可视化迭代】：
+目标：<描述页面组件、地图图层、配准交互、相图/曲线或响应式样式需求>
+
+执行要求：
+1. 先阅读 frontend/src/App.vue、state.ts、presentation.ts、styles.css 及目标组件，坚持最小改动面，不得影响其他未涉及功能。
+2. 所有面向用户的文案保持专业规划中文、零冗余说明、零内部代码黑话，确保 frontend/tests/v11-presentation.test.ts 模板扫描测试通过。
+3. 严禁引入任何外部公网 CDN 字体/脚本/瓦片硬依赖，保持离线纯本地 Vite 打包并通过 frontend/scripts/check-dist.mjs。
+4. 为新增交互逻辑、纯函数计算（charts.ts / presentation.ts / state.ts / spatial.ts）及关键 CSS 布局约束补充 Vitest 单元测试（当前基线 37 项）。
+5. 执行 npm.cmd run typecheck && npm.cmd run test && npm.cmd run build（Windows 请用 ; 分隔并检查 $LASTEXITCODE）。
 ```
 
-### 阶段 M3：Vue 3 + OpenLayers 独立工作台前端 + 一键启动脚本
+### 模板 C：外部平台联调与真实控规样本验证
 
 ```text
-请严格按照 SPEC.md 与 AGENTS.md，在已通过验收的 M1+M2 基础上完成 M3 里程碑：
-1. 在 frontend/ 构建 Vue 3 + TypeScript + Vite + OpenLayers 独立 Web 工作台（零公网 CDN，纯本地打包）：
-   - 顶部简洁导航 + 双入口切换抽屉/面板：
-     * 入口 A：导入同事平台 GeoJSON/JSON（支持粘贴/上传/加载内置高直极核演示样例）；
-     * 入口 B：自主上传控规图纸（PDF/JPG/PNG/DXF，含比例尺与可选视觉大模型配置）或切换「手工片区参数表 / 三片区基准算例」。
-   - 主工作区左/中：OpenLayers 4 视图专题地图（支持离线 CGCS2000 格网、天地图同源代理底图、自由多边形圈选与自定义 GIS 源）：
-     * 视图 1：地块直流渗透率图；
-     * 视图 2：无网格均匀采样直流负荷热力图；
-     * 视图 3：网格四档研判图（T0/T1/T2/T3 + ±5% 灰区标识）；
-     * 视图 4：M1 交直流混联拆解图（高亮剥离的直流极核地块 Ω_DC 并绘制实际 MST ±10kV 直流专线路径）。
-   - 主工作区右/下：清晰专业的分析与审计面板：
-     * 近期（2026–2030）与远期（2030–2035）双水平年切换/并排对比；
-     * 三口径切换与对照（全社会综合 / 电网侧综合 / 电网侧纯财务 + 平价所需换流降幅）；
-     * 6 维费用拆分表（含光储降损独立行）、全域统一 vs 分区差异化排名、SVG 二维临界相图、分层白盒审计详情与 30% 经验门槛冲突中文归因；
-     * 默认折叠的高级调参抽屉（情景、密度预设、U14 集中供冷、新建/存量、光储直流自消纳比例 γ_pv、换流造价系数、同时率、电价、单地块/单网格覆写）；
-     * 一键导出 GeoJSON / .xlsx / .docx / PNG。
-2. 编写前端 scripts/check-dist.mjs（校验零公网 CDN 与产物完整性）及 Vitest 单元测试。
-3. 编写根目录 README.md、requirements.txt、启动交直流规划工作台_Win.bat 和 启动交直流规划工作台_Mac.command（默认端口 8530）。
-4. 使用 npm.cmd 运行 npm run typecheck、npm run test、npm run build 全部通过，并与 FastAPI 后端同源启动联调验证无报错。
+[附上方“通用前置上下文”]
+
+本次任务属于【外部平台对接与真实数据联调】：
+目标：<描述同事平台 JSON/GeoJSON 字段适配、坐标系校验或新控规 PDF/DXF 样本适配需求>
+
+执行要求：
+1. 核对 README.md 中平台数据契约与 backend/ingest/platform_adapter.py，确保向后兼容现有字段，显式 zone_id 优先、几何相交面积分摊守恒兜底，严禁静默丢弃或重复计算重叠地块负荷。
+2. 如适配新控规 PDF/DXF 样本，保持离线 CV + RapidOCR 与可选视觉辅助双通道可用，绝不把 API Key 或天地图 Token 写入代码、日志或仓库文件。
+3. 在 backend/tests/test_m2_api_e2e.py 增加端到端接口测试，覆盖边界报错、负荷优先级与双水平年导出校验。
+```
+
+### 模板 D：版本发布前全流程验收把关（QA / Coordinator 专用）
+
+```text
+你是本项目的独立验收把关工程师，不对业务代码做无授权重构，只负责发现缺陷并给出可复现的验证报告：
+1. 代码与契约审计：核对 git diff 是否越界修改冻结参考仓库、是否泄露密钥/Token、是否违反 AGENTS.md 任一红线。
+2. 自动化测试门禁：
+   - 后端：.\.venv\Scripts\python.exe -m unittest discover -s backend\tests -t . -v（必须 100% PASS）
+   - 前端：npm.cmd run typecheck、npm.cmd run test、npm.cmd run build（含 check-dist.mjs 零公网 CDN）
+3. 实时 HTTP 同源联调（使用独立端口 8531，httpx.Client(trust_env=False)）：
+   - 核验 GET / 与 frontend/dist/index.html 字节一致，/api/health、/api/spec 返回 200；
+   - 跑通 4 条业务链路：平台演示包、横琴真实 PDF（全序列 + 珠三角不含 35kV + 滑块换流造价热重算耗时）、三口径双纵轴 /api/sensitivity、手工三片区基准 + GeoJSON / Excel 六表 / Word 七章实时下载解析。
+4. 真实浏览器端到端验收（http://127.0.0.1:8531/，0 控制台报错、0 服务端报错）：
+   - 首屏空态：不自动调 /api/evaluate、顶栏显示「未加载项目」、纯净底图、右侧空态直达「打开数据输入」；
+   - 载入演示/真图：右栏点击不被地图遮挡、片区卡片 3 行完整无截断、30% 冲突说明按片区挂名、单点白盒含投资界面建议；
+   - 参数抽屉与经济对比：珠三角预设过滤 35kV、吸顶换流造价滑块拖动联动排名/拆解/参数抽屉/电网侧相图当前参考线与重置还原、静态初投资列与年费列严格守恒分列；
+   - 图层与导出：地块渗透率图悬浮图例与浮窗正常、导出下拉含「Excel 六表台账」且点击外部自动收起。
+5. 验收完成后停止临时 8531 进程，更新 CONTEXT_SNAPSHOT.md / SPEC.md / README.md（如适用）再提交推送。
 ```
