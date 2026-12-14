@@ -23,6 +23,7 @@ from PIL import Image, ImageDraw
 from shapely.geometry import shape
 
 from backend.app import app
+from backend.core.multi_zone import clear_horizon_cache
 from backend.core.schemas import HYBRID, PERSPECTIVES
 from backend.export.docx_report import HEADINGS, TITLE
 from backend.export.excel_export import SHEET_NAMES
@@ -75,6 +76,13 @@ class M2APITests(unittest.TestCase):
             self.assertGreater(sheet.max_row, 2)
             self.assertIsNotNone(sheet["A3"].value)
             self.assertIsNotNone(sheet.freeze_panes)
+        economics = workbook[SHEET_NAMES[5]]
+        self.assertEqual(tuple(cell.value for cell in economics[2][-4:]), (
+            "站点静态初投资（万元）", "线路静态初投资（万元）", "跨区联络初投资（万元）", "静态总投资（万元）",
+        ))
+        for row in economics.iter_rows(min_row=3, values_only=True):
+            station, line, interzone, total = row[-4:]
+            self.assertLess(abs(fsum((station, line, interzone)) - total), 1e-8)
         return workbook
 
     def assert_result(self, result):
@@ -277,6 +285,22 @@ class M2APITests(unittest.TestCase):
         self.assertEqual(custom["curve_1d"]["dc_penetration"], .8)
         self.assertEqual(custom["phase_2d"]["best_sequence_grid"][0][0], custom["curve_1d"]["points"][0]["best_sequence_id"])
 
+    def test_sensitivity_reuses_evaluated_spatial_zones_after_scale_change(self):
+        clear_horizon_cache()
+        self.addCleanup(clear_horizon_cache)
+        preview = self.body(self.client.post("/api/ingest/platform", json=self.spec["platform_demo"]))
+        request = {**preview["planning_request"], "project_name": "滑块与相图测试", "include_breakeven": False}
+        result = self.body(self.client.post("/api/evaluate", json=request))
+        options = {"planning_request": {**request, "dc_converter_cost_scale": .65, "perspective": PERSPECTIVES[1]},
+                   "zone_id": "compact", "load_densities": [5], "densities_mw_km2": [5]}
+        with patch("backend.core.multi_zone.prepare_zones", side_effect=AssertionError("重复计算空间分配")):
+            response = self.body(self.client.post("/api/sensitivity", json=options))
+            sliced = self.body(self.client.post("/api/sensitivity", json={**options, "dc_converter_cost_scale": .45}))
+        self.assertEqual(response["phase_2d"]["y_axis"], "dc_converter_cost_scale")
+        self.assertEqual(response["curve_1d"]["dc_penetration"], result["far"]["zones"]["compact"]["zone"]["dc_penetration"])
+        self.assertEqual(response["curve_1d"]["dc_converter_cost_scale"], .65)
+        self.assertEqual(sliced["curve_1d"]["dc_converter_cost_scale"], .45)
+
     def test_hengqin_real_pdf_http_and_office_exports(self):
         start = perf_counter()
         content = SAMPLE.read_bytes()
@@ -398,10 +422,20 @@ class M2APITests(unittest.TestCase):
         workbook = self.assert_excel(xlsx.content)
         self.assertGreater(workbook[SHEET_NAMES[3]].max_row, 500)
         label = "交流主网 + 点状直流直供（138 处）"
-        rows = [row for row in workbook[SHEET_NAMES[5]].values if row[2] == label]
+        sheet_rows = list(workbook[SHEET_NAMES[5]].values)
+        headers = sheet_rows[1]
+        rows = [row for row in sheet_rows[2:] if row[2] == label]
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][1], "全社会综合")
-        self.assertAlmostEqual(rows[0][-2], combined["costs"][SOCIAL], delta=1e-8)
+        row_map = dict(zip(headers, rows[0]))
+        self.assertAlmostEqual(row_map["总年费（万元/年）"], combined["costs"][SOCIAL], delta=1e-8)
+        self.assertAlmostEqual(row_map["站点静态初投资（万元）"], combined["static_station_investment_wan"], delta=1e-8)
+        self.assertAlmostEqual(row_map["线路静态初投资（万元）"], combined["static_line_investment_wan"], delta=1e-8)
+        self.assertAlmostEqual(row_map["跨区联络初投资（万元）"], combined["static_interzone_investment_wan"], delta=1e-8)
+        self.assertAlmostEqual(
+            fsum((row_map["站点静态初投资（万元）"], row_map["线路静态初投资（万元）"], row_map["跨区联络初投资（万元）"])),
+            row_map["静态总投资（万元）"], delta=1e-8,
+        )
         docx = self.client.post("/api/export/docx", json=request)
         self.assertEqual(docx.status_code, 200)
         word = self.assert_word(docx.content, expect_hybrid=True)

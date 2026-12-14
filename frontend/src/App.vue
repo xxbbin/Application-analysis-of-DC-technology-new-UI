@@ -59,7 +59,8 @@ const resultTabs = [
 const social = 'social_total_wan_yr'
 const utility = 'utility_with_rel_wan_yr'
 const name = (id: string | null) => id ? planningText(spec.value?.sequence_catalog.find(row => row.sequence_id === id)?.name || id) : '—'
-const scale = computed(() => analysis.value?.request.dc_converter_cost_scale ?? spec.value?.macro_defaults.dc_converter_cost_scale_default ?? 1)
+const defaultScale = computed(() => spec.value?.macro_defaults.dc_converter_cost_scale_default ?? 1)
+const scale = computed(() => analysis.value?.request.dc_converter_cost_scale ?? defaultScale.value)
 const ranking = computed(() => period.value ? planRanking(period.value, perspective.value) : [])
 const rankedSelection = computed(() => ranking.value.find(row => row.id === selectedPlanId.value) ?? ranking.value[0])
 const rows = computed(() => period.value ? allocations(period.value) : [])
@@ -79,7 +80,7 @@ watch(registration, value => { if (!value) registrationMode.value = 'paper' })
 const statusText = computed(() => busy.value || (pending.value ? '正在计算双水平年与三口径…' : ''))
 const hasSettingsChanges = computed(() => spec.value && analysis.value && settingsChanged(spec.value, analysis.value.request))
 
-watch([period, perspective], () => { selectedPlanId.value = '' })
+watch([horizon, perspective], () => { selectedPlanId.value = '' })
 watch(period, value => {
   if (value && !Object.hasOwn(value.zones, zoneId.value)) zoneId.value = Object.keys(value.zones)[0] ?? ''
 })
@@ -113,13 +114,14 @@ watch([analysis, horizon, perspective, zoneId, slice, refresh, tab], (_, __, onC
   }, 100)
   onCleanup(() => { window.clearTimeout(timer); abort.abort() })
 })
-watch([tab, selected], () => { if (resultsScroll.value) resultsScroll.value.scrollTop = 0 })
+watch([tab, selectedParcel], () => { if (resultsScroll.value) resultsScroll.value.scrollTop = 0 })
 
 async function evaluateInput(input: PlanningRequest, options?: { label: string; preview?: Preview; overlay?: Overlay }) {
   error.value = ''
   try {
     if (!await run({ ...input, perspective: perspective.value })) return false
     if (options) {
+      selectedPlanId.value = ''
       sourceLabel.value = options.label
       selectedParcel.value = undefined
       registeredOverlay.value = options.overlay ?? null
@@ -141,13 +143,16 @@ async function evaluateInput(input: PlanningRequest, options?: { label: string; 
   } catch (e) { error.value = planningText((e as Error).message); return false }
 }
 
+function applyScale(value: number) {
+  if (analysis.value) return evaluateInput({ ...analysis.value.request, dc_converter_cost_scale: value })
+}
+
 async function initialize() {
   error.value = ''
   busy.value = '正在读取权威参数…'
   try { spec.value = await api.spec() }
   catch (e) { error.value = planningText((e as Error).message) }
   finally { busy.value = '' }
-  if (spec.value) await loadDemo()
 }
 async function loadDemo() {
   if (!spec.value) return
@@ -287,7 +292,7 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
       <div class="app-mark" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="identity-text">
         <h1>区域交直流规划工作台</h1>
-        <span class="project-badge" :title="analysis?.result.project_name || sourceLabel">{{ analysis?.result.project_name || '横琴演示' }}</span>
+        <span class="project-badge" :title="analysis?.result.project_name || sourceLabel">{{ analysis?.result.project_name || '未加载项目' }}</span>
       </div>
     </div>
     <nav class="workflow" aria-label="规划工作流">
@@ -325,7 +330,7 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
     <div v-if="!showInput && !showSettings && (error || statusText)" class="work-feedback">
       <div v-if="error" class="notice error work-notice" role="alert">
         <span>{{ error }}</span>
-        <button v-if="!analysis && !statusText" @click="spec ? loadDemo() : initialize()">重试</button>
+        <button v-if="!spec && !statusText" @click="initialize">重试</button>
         <button v-else @click="error = ''">关闭</button>
       </div>
       <div v-if="statusText" class="busy-status" role="status">{{ statusText }}</div>
@@ -365,15 +370,23 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
                 @zone="selectZone" @point="inspectPoint" @perspective="perspective = $event" @evolution="inspectEvolution" />
             </template>
             <AnalysisPanel v-else-if="tab === 'economy'" :period="period" :perspective="perspective" :zone-id="zoneId"
-              :name="name" :scale="scale" :ranking="ranking" :selected="rankedSelection" @perspective="perspective = $event"
-              @plan="selectedPlanId = $event">
+              :name="name" :scale="scale" :default-scale="defaultScale" :pending="pending" :ranking="ranking" :selected="rankedSelection"
+              @perspective="perspective = $event" @plan="selectedPlanId = $event" @scale-change="applyScale">
               <SensitivityCharts :data="sensitive" :name="name" :loading="sensitivityLoading" :error="sensitivityError"
-                :gray-fraction="spec.decision_defaults.gray_zone_fraction" @slice="(axis, value) => slice = { axis, value }" @retry="refresh++" />
+                :current-scale="scale" :gray-fraction="spec.decision_defaults.gray_zone_fraction"
+                @slice="(axis, value) => slice = { axis, value }" @retry="refresh++" />
             </AnalysisPanel>
             <CalculationPanel v-else :period="period" :perspective="perspective" :zone-id="zoneId"
               :name="name" :plan="rankedSelection?.plan" @zone="selectZone" />
           </div>
-          <p v-else class="placeholder">{{ statusText || '等待研判数据。' }}</p>
+          <p v-else-if="statusText" class="placeholder">{{ statusText }}</p>
+          <div v-else class="empty-workspace stack">
+            <h2>尚未导入研判数据</h2>
+            <p class="muted">可对接平台 GeoJSON、上传控规图（PDF / JPG / PNG / DXF）或手工录入片区，也可在数据输入内按需加载内置演示。</p>
+            <div class="row-actions">
+              <button class="primary" :disabled="!spec" @click="openInput">打开数据输入</button>
+            </div>
+          </div>
         </div>
         <footer class="results-context">{{ horizon === 'near' ? '近期 2026–2030' : '远期 2030–2035' }} · {{ perspectiveLabels[perspective] }}</footer>
       </section>

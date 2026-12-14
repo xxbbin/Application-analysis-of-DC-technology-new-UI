@@ -219,6 +219,9 @@ export interface NetworkPlan {
   }
   costs: Costs
   static_total_investment_wan?: number
+  static_station_investment_wan?: number
+  static_line_investment_wan?: number
+  static_interzone_investment_wan?: number
   point_dc_count?: number
   point_dc_saving_wan_yr?: number
 }

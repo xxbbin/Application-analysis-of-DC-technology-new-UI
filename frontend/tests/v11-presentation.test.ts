@@ -141,3 +141,28 @@ it('地图容器形成独立定位与裁剪上下文，绝不遮挡右侧结论�
   expect(mapFrameRule).toMatch(/overflow\s*:\s*hidden/)
   expect(mapFrameRule).toMatch(/isolation\s*:\s*isolate/)
 })
+
+it('片区列表纵向滚动，片区卡片保留完整行高', () => {
+  const css = readFileSync(join(process.cwd(), 'src', 'styles.css'), 'utf8')
+  const list = css.match(/\.zone-list\s*\{([^}]+)\}/)?.[1] ?? ''
+  const card = css.match(/(?:^|\n)\.zone-card\s*\{([^}]+)\}/)?.[1] ?? ''
+  expect(list).toMatch(/display\s*:\s*flex\s*;/)
+  expect(list).toMatch(/flex-direction\s*:\s*column\s*;/)
+  expect(list).toMatch(/max-height\s*:\s*280px\s*;/)
+  expect(list).toMatch(/overflow-y\s*:\s*auto\s*;/)
+  expect(card).toMatch(/flex\s*:\s*0\s+0\s+auto\s*;/)
+  expect(card).toMatch(/min-height\s*:\s*auto\s*;/)
+})
+
+it('启动时只读取参数，算例可从数据输入中按需加载', () => {
+  const root = join(process.cwd(), 'src')
+  const app = readFileSync(join(root, 'App.vue'), 'utf8')
+  const initialize = app.match(/async function initialize\(\) \{([\s\S]*?)\n\}/)?.[1] ?? ''
+  expect(initialize).toContain('await api.spec()')
+  expect(initialize).not.toMatch(/\bloadDemo\s*\(/)
+  expect(app).toContain('未加载项目')
+  expect(app).toContain('尚未导入研判数据')
+  const input = readFileSync(join(root, 'components', 'DataInputDialog.vue'), 'utf8')
+  expect(input).toContain('加载横琴演示')
+  expect(input).toContain('加载三片区基准算例')
+})

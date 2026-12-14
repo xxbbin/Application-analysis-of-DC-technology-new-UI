@@ -841,6 +841,8 @@ class ZoneSequenceResult(BaseModel):
     failed_reasons: list[str] = Field(default_factory=list)
     traces: list[FormulaTraceItem] = Field(default_factory=list)
     total_equip_investment_wan: Nonnegative = 0
+    sub_investment_wan: Nonnegative = 0.0
+    line_investment_wan: Nonnegative = 0.0
     upstream_load_mw: Nonnegative = 0
 
 
@@ -935,7 +937,10 @@ class NetworkPlanResult(BaseModel):
     link_results: list[InterZoneLinkResult]
     mix_penalty: MixPenaltyBreakdown
     costs: TriplePerspectiveCost
-    static_total_investment_wan: Nonnegative
+    static_total_investment_wan: Nonnegative = 0.0
+    static_station_investment_wan: Nonnegative = 0.0
+    static_line_investment_wan: Nonnegative = 0.0
+    static_interzone_investment_wan: Nonnegative = 0.0
     point_dc_count: int = 0
     point_dc_saving_wan_yr: float = 0.0
 

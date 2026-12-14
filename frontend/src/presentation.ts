@@ -128,18 +128,18 @@ export function planModeLabel(plan: NetworkPlan | null) {
   return plan.sequence_id ? '全域统一' : '分区差异化'
 }
 
-export function ledgerRows(costs: Costs, perspective: Perspective) {
+export function ledgerRows(costs: Costs, perspective: Perspective, plan?: NetworkPlan) {
   const current = costs[ledgerKey[perspective]]
   const core = current.breakdown_6d
   return [
-    ['站点设备年化', core.substation_capex_wan_yr],
-    ['线路设施年化', core.line_capex_wan_yr],
-    ['运行维护', core.annual_om_wan_yr],
-    ['网损与可靠性', core.loss_and_reliability_wan_yr],
-    ['接口、联络与改造（含光储节余）', core.interface_and_interzone_wan_yr],
-    ['多标准共存', core.mix_penalty_wan_yr],
-    ['↳ 光储自消纳降损', current.pv_loss_wan_yr],
-    ['↳ 光伏逆变器年费差', current.pv_inverter_wan_yr],
-    ['总年费用', current.total_wan_yr],
+    ['站点设备年化', plan?.static_station_investment_wan ?? null, core.substation_capex_wan_yr],
+    ['线路设施年化', plan?.static_line_investment_wan ?? null, core.line_capex_wan_yr],
+    ['运行维护', null, core.annual_om_wan_yr],
+    ['网损与可靠性', null, core.loss_and_reliability_wan_yr],
+    ['接口、联络与改造（含光储节余）', plan?.static_interzone_investment_wan ?? null, core.interface_and_interzone_wan_yr],
+    ['多标准共存', null, core.mix_penalty_wan_yr],
+    ['↳ 光储自消纳降损', undefined, current.pv_loss_wan_yr],
+    ['↳ 光伏逆变器年费差', undefined, current.pv_inverter_wan_yr],
+    ['合计', plan?.static_total_investment_wan ?? null, current.total_wan_yr],
   ] as const
 }

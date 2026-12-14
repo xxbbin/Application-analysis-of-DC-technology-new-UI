@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, shallowRef } from 'vue'
 import canonical from '../../spec/canonical_spec.json'
 import { createBasemap, defaultBasemap, tiandituTemplate } from '../src/basemap'
-import { densityCurve, phaseCaption, phaseCells, phaseValueLabel, plot, systemColors } from '../src/charts'
+import { densityCurve, phaseCaption, phaseCells, phaseValueLabel, phaseYCoordinate, plot, systemColors } from '../src/charts'
+import AnalysisPanel from '../src/components/AnalysisPanel.vue'
 import SensitivityCharts from '../src/components/SensitivityCharts.vue'
 import { ledgerRows, noDataColor, parityReduction, penetrationBuckets, penetrationColor, penetrationColors,
   planModeLabel, planRanking, planTitle, recommendedPlan, thresholdHint, tierColor, tierText } from '../src/presentation'
@@ -54,9 +55,9 @@ describe('研判、投资口径和临界灰区', () => {
     for (const [key, selected] of [[perspective, social], ['utility_with_rel_wan_yr', utility_with_rel],
       ['utility_financial_wan_yr', utility_financial]] as const) {
       const rows = ledgerRows(costs, key)
-      expect(rows.slice(0, 6).reduce((sum, [, value]) => sum + value, 0)).toBe(selected.total_wan_yr)
-      expect(rows[6][1]).toBe(selected.pv_loss_wan_yr)
-      expect(rows[8][1]).toBe(selected.total_wan_yr)
+      expect(rows.slice(0, 6).reduce((sum, [, , value]) => sum + value, 0)).toBe(selected.total_wan_yr)
+      expect(rows[6][2]).toBe(selected.pv_loss_wan_yr)
+      expect(rows[8][2]).toBe(selected.total_wan_yr)
     }
   })
 
@@ -85,7 +86,56 @@ describe('研判、投资口径和临界灰区', () => {
     expect(recommendedPlan(withPoints, 'utility_financial_wan_yr')?.sequence_id).toBe('AC_test')
     expect(planTitle(combined, () => '交流')).toBe('交流主网 + 点状直流直供（138 处）')
     expect(planModeLabel(combined)).toBe('交流主网 + 点状直供')
-    expect(ledgerRows(combined.costs, perspective).at(-1)).toEqual(['总年费用', 4])
+    expect(ledgerRows(combined.costs, perspective).at(-1)).toEqual(['合计', null, 4])
+  })
+
+  it('静态投资按站点、线路和联络列账，保留零值并区分光储子项', () => {
+    const social = ledger(1, 4, -2)
+    const costs = { social, utility_with_rel: ledger(1, 3, 0), utility_financial: ledger(1, 2, 0) } as Costs
+    const plan = {
+      static_station_investment_wan: 80, static_line_investment_wan: 20,
+      static_interzone_investment_wan: 0, static_total_investment_wan: 100,
+    } as NetworkPlan
+    const rows = ledgerRows(costs, perspective, plan)
+    expect(rows.map(([, investment]) => investment)).toEqual([80, 20, null, null, 0, null, undefined, undefined, 100])
+    expect(rows.at(-1)).toEqual(['合计', 100, social.total_wan_yr])
+    expect(ledgerRows(costs, 'utility_financial_wan_yr', plan)[4]).toEqual(['接口、联络与改造（含光储节余）', 0, 5])
+  })
+
+  it('拖动时立即预览降幅，松手后提交，外部参数同步且可重置', async () => {
+    const period = {
+      zones: { east: { zone: { zone_name: '东片区' }, breakeven_dc_cost_scale: { [perspective]: .6 } } },
+      unified_rankings: [], best_partitioned: {},
+    } as unknown as Period
+    const scale = shallowRef(1)
+    const onScaleChange = vi.fn()
+    const host = document.createElement('div')
+    const app = createApp({ render: () => h(AnalysisPanel, {
+      period, perspective, zoneId: 'east', name: () => '', ranking: [],
+      defaultScale: 1, scale: scale.value, pending: false, onScaleChange,
+    }) })
+    try {
+      app.mount(host)
+      const slider = host.querySelector<HTMLInputElement>('.scale-toolbar input')!
+      const reset = host.querySelector<HTMLButtonElement>('.scale-toolbar button')!
+      expect(reset.disabled).toBe(true)
+      slider.value = '.8'
+      slider.dispatchEvent(new Event('input'))
+      await nextTick()
+      expect(host.querySelector('.scale-toolbar')?.textContent).toContain('0.80×')
+      expect(host.querySelector('.scale-parity')?.textContent).toContain('25%')
+      expect(onScaleChange).not.toHaveBeenCalled()
+      slider.dispatchEvent(new Event('change'))
+      expect(onScaleChange.mock.calls).toEqual([[.8]])
+      scale.value = 1.75
+      await nextTick()
+      expect(slider.valueAsNumber).toBe(1.75)
+      expect(slider.max).toBe('1.75')
+      reset.click()
+      expect(onScaleChange.mock.calls).toEqual([[.8], [1]])
+    } finally {
+      app.unmount()
+    }
   })
 })
 
@@ -132,6 +182,13 @@ describe('SVG 图表几何', () => {
     expect(top.y).toBeCloseTo(plot.top)
     expect(cells.map(cell => phaseValueLabel(cell.axis, cell.value))).toEqual(['0.30×', '0.30×', '0.45×', '0.45×', '1.20×', '1.20×'])
     expect(phaseCaption(bottom, '直流序列')).toContain('0.30× · 直流序列')
+    expect(phaseYCoordinate(phase, .375)).toBeCloseTo(middle.y + middle.height)
+    expect(phaseYCoordinate(phase, .825)).toBeCloseTo(top.y + top.height)
+    expect(phaseYCoordinate(phase, .2)).toBeNull()
+    expect(phaseYCoordinate(phase, 1.6)).toBeNull()
+    expect(phaseYCoordinate(phase, NaN)).toBeNull()
+    expect(phaseYCoordinate({ ...phase, y_axis: 'dc_penetration' }, .45)).toBeNull()
+    expect(phaseYCoordinate({ ...phase, y_values: [.45], dc_converter_cost_scales: [] }, .45)).toBeCloseTo((plot.top + plot.bottom) / 2)
   })
 
   it('相图色块传出当前纵轴的切片，曲线标题更新为该切片值', async () => {
@@ -146,11 +203,14 @@ describe('SVG 图表几何', () => {
     const onSlice = vi.fn()
     const host = document.createElement('div')
     const app = createApp({
-      render: () => h(SensitivityCharts, { data: data.value, name: () => '直流序列', loading: false, error: '', grayFraction: .05, onSlice }),
+      render: () => h(SensitivityCharts, { data: data.value, name: () => '直流序列', loading: false, error: '',
+        grayFraction: .05, currentScale: .65, onSlice }),
     })
     try {
       app.mount(host)
       expect(host.textContent).toContain('换流造价系数 1.00×')
+      expect(host.querySelector('.phase-scale-marker')?.textContent).toContain('当前 0.65×')
+      expect(host.querySelector('.phase-scale-marker')?.getAttribute('pointer-events')).toBe('none')
       host.querySelector('.chart-target')?.dispatchEvent(new MouseEvent('click'))
       expect(onSlice).toHaveBeenLastCalledWith('dc_converter_cost_scale', .45)
       data.value = { ...data.value, curve_1d: { ...data.value.curve_1d, dc_converter_cost_scale: .45 } }
@@ -159,6 +219,7 @@ describe('SVG 图表几何', () => {
       data.value = { ...data.value, phase_2d: phase }
       await nextTick()
       expect(host.textContent).toContain('直流占比 50%')
+      expect(host.querySelector('.phase-scale-marker')).toBeNull()
       host.querySelector('.chart-target')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }))
       expect(onSlice).toHaveBeenLastCalledWith('dc_penetration', .5)
     } finally {

@@ -5,15 +5,17 @@ import re
 import unittest
 from math import dist, fsum
 from pathlib import Path
+from unittest.mock import patch
 
 from pydantic import ValidationError
 from shapely.geometry import box
 
 from backend.core.finance import capital_recovery_factor, max_loss_hours
 from backend.core.hybrid_solver import hybrid_networks
+from backend.core import multi_zone, single_zone
 from backend.core.judge import assess_tier
 from backend.core.layer_solvers import ACLayerSolver
-from backend.core.multi_zone import evaluate_horizon, evaluate_multi_zone
+from backend.core.multi_zone import clear_horizon_cache, evaluate_horizon, evaluate_multi_zone, prepared_horizon_zones
 from backend.core.point_dc import evaluate_point_dc_recommendations
 from backend.core.projection import LocalProjection, edge_distance, minimum_spanning_edges
 from backend.core.schemas import (
@@ -480,11 +482,84 @@ class M1CoreTests(unittest.TestCase):
                         self.assertGreaterEqual(updated, 0)
                 self.assertAlmostEqual(combined.static_total_investment_wan - ac.static_total_investment_wan,
                                        coincidence * fsum(p.delta_equip_investment_wan for p in points), delta=1e-8)
+                self.assertAlmostEqual(combined.static_station_investment_wan - ac.static_station_investment_wan,
+                                       coincidence * fsum(p.delta_equip_investment_wan for p in points), delta=1e-8)
+                self.assertEqual(combined.static_line_investment_wan, ac.static_line_investment_wan)
+                self.assertEqual(combined.static_interzone_investment_wan, ac.static_interzone_investment_wan)
                 self.assertAlmostEqual(combined.point_dc_saving_wan_yr,
                                        coincidence * fsum(p.costs_by_perspective[SOCIAL].saving_wan_yr for p in points), delta=1e-8)
                 self.check_ledger(combined.costs)
                 self.assertIsNone(horizon.point_dc_combined_plan[UTILITY])
                 self.assertIsNone(horizon.point_dc_combined_plan[FINANCIAL])
+
+    def test_scale_cache_matches_cold_evaluation_and_preserves_investment(self):
+        request = synthetic(gamma=.15)
+        request.zones = [SubZoneInput(zone_id="manual", geometry=rectangle(5600, 0, 2700, 2700),
+                                      area_km2=7.29, peak_load_mw=22, dc_penetration=.3)]
+        request.include_breakeven = True
+        request.dc_converter_cost_scale = 1.0
+        clear_horizon_cache()
+        self.addCleanup(clear_horizon_cache)
+        baseline = evaluate_multi_zone(request)
+        self.assertTrue(any(value is not None for value in baseline.far.zones["test"].breakeven_dc_cost_scale.values()))
+        # Neither an edited response nor an edited prepared-zone view can reach the stored models.
+        baseline.far.zones["test"].candidates["AC_110_10_04"].traces.clear()
+        prepared_horizon_zones(request, "far")[1].parcels.clear()
+        variants = [request.model_copy(update={"dc_converter_cost_scale": .65, "perspective": p}) for p in PERSPECTIVES]
+        with (patch.object(multi_zone, "prepare_zones", wraps=prepare_zones) as prepare,
+              patch.object(multi_zone, "hybrid_geometry_candidates", wraps=multi_zone.hybrid_geometry_candidates) as geometry,
+              patch.object(single_zone, "breakeven_dc_cost_scale", wraps=single_zone.breakeven_dc_cost_scale) as parity,
+              patch.object(single_zone, "evaluate_single_zone_sequence", wraps=single_zone.evaluate_single_zone_sequence) as solve):
+            cached = [evaluate_multi_zone(variant) for variant in variants]
+            prepare.assert_not_called()
+            geometry.assert_not_called()
+            parity.assert_not_called()
+            self.assertTrue(solve.call_args_list)
+            self.assertEqual({call.args[1].system_type for call in solve.call_args_list}, {"DC"})
+
+        for variant, hit in zip(variants, cached):
+            with self.subTest(perspective=variant.perspective):
+                clear_horizon_cache()
+                cold = evaluate_multi_zone(variant)
+                self.assertEqual(hit.model_dump(), cold.model_dump())
+                for horizon in (hit.near, hit.far):
+                    self.assertTrue(horizon.point_dc_recommendations)
+                    self.assertIsNotNone(horizon.best_partitioned[SOCIAL])
+                    self.assertIsNotNone(horizon.point_dc_combined_plan[SOCIAL])
+                    for zone in horizon.zones.values():
+                        for candidates in zone.candidates_by_perspective.values():
+                            for candidate in candidates.values():
+                                self.assertLess(abs(candidate.sub_investment_wan + candidate.line_investment_wan
+                                                    - candidate.total_equip_investment_wan), 1e-8)
+                    for p in PERSPECTIVES:
+                        plans = [*horizon.unified_rankings_by_perspective[p], horizon.best_partitioned[p],
+                                 horizon.point_dc_combined_plan[p]]
+                        for plan in filter(None, plans):
+                            self.assertLess(abs(plan.static_station_investment_wan + plan.static_line_investment_wan
+                                                + plan.static_interzone_investment_wan - plan.static_total_investment_wan), 1e-8)
+                            if plan.sequence_id != "AC_WITH_POINT_DC":
+                                previous_total = fsum(horizon.zones[z].candidates_by_perspective[p][s].total_equip_investment_wan
+                                                      for z, s in plan.zone_sequence_map.items())
+                                previous_total += fsum(link.link_investment_wan for link in plan.link_results)
+                                self.assertLess(abs(plan.static_total_investment_wan - previous_total), 1e-8)
+
+    def test_prepared_horizon_cache_keys_custom_spec_and_lru(self):
+        clear_horizon_cache()
+        self.addCleanup(clear_horizon_cache)
+        request = synthetic()
+        with patch.object(multi_zone, "prepare_zones", wraps=prepare_zones) as prepare:
+            prepared_horizon_zones(request, "near")
+            prepared_horizon_zones(request, "far")
+            prepared_horizon_zones(request.model_copy(update={"discount_rate": .09}), "far")
+            prepared_horizon_zones(request.model_copy(update={"include_breakeven": True}), "far")
+            self.assertEqual(prepare.call_count, 4)
+            prepared_horizon_zones(request, "near")
+            prepared_horizon_zones(request.model_copy(update={"project_name": "另一个项目"}), "far")
+            prepared_horizon_zones(request, "near")
+            self.assertEqual(prepare.call_count, 5)
+            prepared_horizon_zones(request, "far")
+            prepared_horizon_zones(request, "far", self.kb.model_copy(deep=True))
+            self.assertEqual(prepare.call_count, 7)
 
     def test_colocated_vsc_load_placed_on_one_main_station(self):
         zone = SubZoneInput(zone_id="main", area_km2=10, peak_load_mw=160, laying_mode="cable")

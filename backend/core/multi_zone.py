@@ -1,18 +1,26 @@
 ﻿"""双水平年联算、片区净距 MST 联络和全域/分区经济比选。"""
 
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
+from collections.abc import Mapping
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from functools import lru_cache
+from hashlib import sha256
+import json
 from math import ceil, fsum, sqrt
+from threading import Lock
+from types import MappingProxyType
 
 from shapely import union_all
 
 from .finance import capital_recovery_factor, energy_cost_wan
+from .hybrid_solver import hybrid_geometry_candidates
 from .judge import assess_tier
-from .projection import minimum_spanning_edges
+from .projection import LocalProjection, minimum_spanning_edges
 from .schemas import (
-    AnnualCostComponents, EvaluationResult, FormulaTraceItem, InterZoneLinkResult,
-    MixPenaltyBreakdown, MultiZoneComparisonResult, NetworkPlanResult, PERSPECTIVES,
-    TriplePerspectiveCost, ZoneLinkSpec,
+    AnnualCostComponents, EvaluationResult, FormulaTraceItem, HYBRID, InterZoneLinkResult,
+    MixPenaltyBreakdown, MultiZoneComparisonResult, NetworkPlanResult, ParcelResult,
+    PERSPECTIVES, Perspective, SubZoneInput, TriplePerspectiveCost, ZoneLinkSpec, ZoneSequenceResult,
 )
 from .single_zone import evaluate_single_zone
 from .spec_loader import default_spec
@@ -21,6 +29,32 @@ from .whitebox_load import prepare_zones
 
 POINT_COST_COMPONENTS = ("station_wan_yr", "om_wan_yr", "loss_wan_yr", "interface_wan_yr")
 POINT_SAVING_COMPONENTS = ("pv_loss_wan_yr", "pv_inverter_wan_yr")
+
+
+@dataclass(frozen=True)
+class _ZonePrecomputations:
+    geometry_candidates: tuple
+    ac_cache: Mapping[str, ZoneSequenceResult]
+    breakeven: Mapping[Perspective, float | None]
+
+
+@dataclass(frozen=True)
+class _PreparedHorizon:
+    zones: tuple[SubZoneInput, ...]
+    projection: LocalProjection | None
+    unassigned: tuple[ParcelResult, ...]
+    links: tuple[ZoneLinkSpec, ...]
+    candidates: tuple[_ZonePrecomputations, ...] | None = None
+
+
+_HORIZON_CACHE_MAXSIZE = 4
+_horizon_cache = OrderedDict()
+_horizon_cache_lock = Lock()
+
+
+def clear_horizon_cache():
+    with _horizon_cache_lock:
+        _horizon_cache.clear()
 
 
 def _tie_layer(sequence_id, kb):
@@ -176,6 +210,38 @@ def build_zone_links(request, zones, projection):
     ]
 
 
+def _prepared_horizon(request, horizon, kb):
+    def prepare(source):
+        zones, projection, unassigned = prepare_zones(source, horizon, kb)
+        return _PreparedHorizon(tuple(zones), projection, tuple(unassigned),
+                                tuple(build_zone_links(source, zones, projection)))
+
+    if kb is not default_spec():
+        return None, prepare(request)
+
+    canonical = json.dumps(request.model_dump(mode="json", exclude={"dc_converter_cost_scale", "perspective"}),
+                           sort_keys=True, separators=(",", ":"))
+    key = (horizon, kb.metadata["version"], request.include_breakeven, sha256(canonical.encode()).digest())
+    with _horizon_cache_lock:
+        if key in _horizon_cache:
+            _horizon_cache.move_to_end(key)
+            return key, _horizon_cache[key]
+
+    # Spatial work runs outside the lock. Cache-owned models never alias the API request.
+    prepared = prepare(request.model_copy(deep=True))
+    with _horizon_cache_lock:
+        prepared = _horizon_cache.setdefault(key, prepared)
+        _horizon_cache.move_to_end(key)
+        if len(_horizon_cache) > _HORIZON_CACHE_MAXSIZE:
+            _horizon_cache.popitem(last=False)
+    return key, prepared
+
+
+def prepared_horizon_zones(request, horizon, kb=None):
+    _, prepared = _prepared_horizon(request, horizon, kb or default_spec())
+    return deepcopy(prepared.zones)
+
+
 def _network_plan(sequence_id, results, tie_results, zones, kb, request, perspective):
     mapping = {result.zone_id: result for result in results}
     penalty = _mix_penalty(mapping, tie_results, zones, kb, request, perspective)
@@ -186,11 +252,15 @@ def _network_plan(sequence_id, results, tie_results, zones, kb, request, perspec
     parts["reliability_wan_yr"] += penalty.boundary_reliability_wan_yr
     parts["inter_zone_wan_yr"] += fsum(link.annual_cost_wan_yr for link in tie_results)
     parts["mix_penalty_wan_yr"] += penalty.spare_wan_yr + penalty.om_wan_yr + penalty.boundary_wan_yr
+    station_inv = fsum(r.sub_investment_wan for r in results)
+    line_inv = fsum(r.line_investment_wan for r in results)
+    interzone_inv = fsum(link.link_investment_wan for link in tie_results)
     return NetworkPlanResult(
         sequence_id=sequence_id, zone_sequence_map={key: value.sequence_id for key, value in mapping.items()},
         link_results=tie_results, mix_penalty=penalty, costs=TriplePerspectiveCost(social=AnnualCostComponents(**parts)),
-        static_total_investment_wan=fsum(r.total_equip_investment_wan for r in results)
-            + fsum(link.link_investment_wan for link in tie_results),
+        static_station_investment_wan=station_inv, static_line_investment_wan=line_inv,
+        static_interzone_investment_wan=interzone_inv,
+        static_total_investment_wan=fsum((station_inv, line_inv, interzone_inv)),
     )
 
 
@@ -216,7 +286,7 @@ def _combine_point_dc(ac_plan, zone_results, request, perspective):
                 delta = max(delta, -getattr(ac_zone.costs.social, component))
             annual_deltas[component].append(delta)
         investment_delta = coincidence * fsum(point.delta_equip_investment_wan for point in points)
-        investment_deltas.append(max(investment_delta, -ac_zone.total_equip_investment_wan))
+        investment_deltas.append(max(investment_delta, -ac_zone.sub_investment_wan))
     if not count:
         return None
     parts = ac_plan.costs.social.model_dump(include=set(AnnualCostComponents.model_fields))
@@ -225,10 +295,13 @@ def _combine_point_dc(ac_plan, zone_results, request, perspective):
         # 全域费用已汇总一次，各片区全额抵扣时抵消求和舍入产生的尾差。
         parts[component] = max(0.0, updated) if component in POINT_COST_COMPONENTS else updated
     costs = TriplePerspectiveCost(social=AnnualCostComponents(**parts))
+    station_inv = fsum((ac_plan.static_station_investment_wan, *investment_deltas))
     return ac_plan.model_copy(update={
         "sequence_id": "AC_WITH_POINT_DC",
         "costs": costs,
-        "static_total_investment_wan": fsum((ac_plan.static_total_investment_wan, *investment_deltas)),
+        "static_station_investment_wan": station_inv,
+        "static_total_investment_wan": fsum((station_inv, ac_plan.static_line_investment_wan,
+                                             ac_plan.static_interzone_investment_wan)),
         "point_dc_count": count,
         "point_dc_saving_wan_yr": getattr(ac_plan.costs, perspective) - getattr(costs, perspective),
     })
@@ -441,12 +514,46 @@ def _partitioned(options, zones, links, tie, tie_sequence, zone_map, kb, request
     return best
 
 
+def _evaluate_prepared_zones(request, kb, key, prepared, zones):
+    projection = prepared.projection
+    if key is None:
+        return {zone.zone_id: evaluate_single_zone(zone, request, kb, projection) for zone in zones}
+
+    zone_results, precomputations = {}, []
+    for index, zone in enumerate(zones):
+        previous = prepared.candidates[index] if prepared.candidates is not None else None
+        if previous is not None:
+            # The output can retain geometry detail and AC models. Keep their cache copies private.
+            geometry = tuple((ac, dc, deepcopy(details)) for ac, dc, details in previous.geometry_candidates)
+            ac_cache = deepcopy(dict(previous.ac_cache))
+        else:
+            selected = request.candidate_sequence_ids
+            geometry = (hybrid_geometry_candidates(zone, request, kb, projection)
+                        if selected is None or HYBRID in selected else ())
+            ac_cache = None
+        result = evaluate_single_zone(zone, request, kb, projection, ac_cache=ac_cache, geometry_candidates=geometry,
+                                      breakeven_override=previous.breakeven if previous is not None else None)
+        zone_results[zone.zone_id] = result
+        if previous is None:
+            precomputations.append(_ZonePrecomputations(
+                deepcopy(geometry),
+                MappingProxyType({seq: candidate.model_copy(deep=True) for seq, candidate in result.candidates.items()
+                                  if candidate.system_type == "AC"}),
+                MappingProxyType(dict(result.breakeven_dc_cost_scale)),
+            ))
+    if prepared.candidates is None:
+        with _horizon_cache_lock:
+            if _horizon_cache.get(key) is prepared:
+                _horizon_cache[key] = replace(prepared, candidates=tuple(precomputations))
+    return zone_results
+
+
 def evaluate_horizon(request, horizon, kb=None):
     kb = kb or default_spec()
-    zones, projection, unassigned = prepare_zones(request, horizon, kb)
+    key, prepared = _prepared_horizon(request, horizon, kb)
+    zones, unassigned, links = deepcopy((prepared.zones, prepared.unassigned, prepared.links))
     zone_map = {zone.zone_id: zone for zone in zones}
-    links = build_zone_links(request, zones, projection)
-    zone_results = {zone.zone_id: evaluate_single_zone(zone, request, kb, projection) for zone in zones}
+    zone_results = _evaluate_prepared_zones(request, kb, key, prepared, zones)
     area, demand = fsum(z.area_km2 for z in zones), fsum(z.peak_load_mw for z in zones)
     penetration = fsum(z.peak_load_mw * z.dc_penetration for z in zones) / demand if demand else 0
 

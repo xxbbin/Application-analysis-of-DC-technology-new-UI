@@ -87,6 +87,8 @@ def _result(zone, sequence_id, name, system, dominant, layers, upstream, kb, req
         layers=layers, hybrid_split=split, feasible=not reasons, failed_reasons=reasons, traces=traces,
         upstream_load_mw=upstream,
         total_equip_investment_wan=fsum(layer.equip_investment_wan for layer in layers) + (trunk.investment_wan if trunk else 0),
+        sub_investment_wan=fsum(layer.sub_investment_wan for layer in layers),
+        line_investment_wan=fsum(layer.line_investment_wan for layer in layers) + (trunk.investment_wan if trunk else 0),
     )
 
 
@@ -177,18 +179,22 @@ def breakeven_dc_cost_scale(zone, request, kb=None, projection=None, initial=Non
     return results
 
 
-def evaluate_single_zone(zone, request=None, kb=None, projection=None):
+def evaluate_single_zone(zone, request=None, kb=None, projection=None, *,
+                         ac_cache=None, geometry_candidates=None, breakeven_override=None):
     kb = kb or default_spec()
     request = request or PlanningRequest(zones=[zone])
-    geometry_candidates = ()
-    if request.candidate_sequence_ids is None or HYBRID in request.candidate_sequence_ids:
+    if geometry_candidates is None and (request.candidate_sequence_ids is None or HYBRID in request.candidate_sequence_ids):
         geometry_candidates = hybrid_geometry_candidates(zone, request, kb, projection)
-    alternatives = evaluate_candidates(zone, request, kb, projection, geometry_candidates=geometry_candidates)
+    alternatives = evaluate_candidates(zone, request, kb, projection, ac_cache=ac_cache,
+                                       geometry_candidates=geometry_candidates)
     points = evaluate_point_dc_recommendations(zone, request, kb, projection)
     decisions = {p: judge_zone(zone, results, p, kb, points) for p, results in alternatives.items()}
-    scales = (breakeven_dc_cost_scale(zone, request, kb, projection, alternatives,
-                                     geometry_candidates=geometry_candidates)
-              if request.include_breakeven else {})
+    scales = {}
+    if breakeven_override is not None:
+        scales = dict(breakeven_override)
+    elif request.include_breakeven:
+        scales = breakeven_dc_cost_scale(zone, request, kb, projection, alternatives,
+                                        geometry_candidates=geometry_candidates)
     return SingleZoneResult(
         zone=zone, perspective=request.perspective, candidates=alternatives[request.perspective],
         candidates_by_perspective=alternatives, decisions=decisions, breakeven_dc_cost_scale=scales,

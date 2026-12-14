@@ -5,27 +5,45 @@ export const plot = { left: 60, top: 14, width: 500, height: 208, right: 560, bo
 export const chartColors = ['#3366a1', '#00847b', '#8d56a9', '#ba611b', '#bb4667', '#5d7d20']
 export const systemColors: Record<string, string> = { AC: '#648fc4', DC: '#a85896', HYBRID: '#bd7b31' }
 
-function intervals(values: number[], min?: number, max?: number) {
-  if (!values.length) return []
+function inferredBounds(values: number[]) {
   const first = values[0]
   const last = values.at(-1)!
-  const lower = min ?? first - (values.length > 1 ? (values[1] - first) / 2 : .5)
-  const upper = max ?? last + (values.length > 1 ? (last - values[values.length - 2]) / 2 : .5)
+  return [first - (values.length > 1 ? (values[1] - first) / 2 : .5),
+    last + (values.length > 1 ? (last - values[values.length - 2]) / 2 : .5)] as const
+}
+
+function intervals(values: number[], bounds?: readonly [number, number]) {
+  if (!values.length) return []
+  const [lower, upper] = bounds ?? inferredBounds(values)
   const edges = [lower, ...values.slice(1).map((value, i) => (values[i] + value) / 2), upper]
   return values.map((_, index) => [
     (edges[index] - lower) / (upper - lower), (edges[index + 1] - lower) / (upper - lower),
   ] as const)
 }
 
+function phaseRows(phase: Phase, axis: PhaseYAxis) {
+  const values = phase.y_values?.length ? phase.y_values
+    : (axis === 'dc_converter_cost_scale' ? phase.dc_converter_cost_scales ?? [] : phase.dc_penetrations)
+  return values.map((value, row) => ({ value, row })).sort((a, b) => a.value - b.value)
+    .filter(({ value }, index, sorted) => index === 0 || value !== sorted[index - 1].value)
+}
+
+export function phaseYCoordinate(phase: Phase, value: number): number | null {
+  if (phase.y_axis !== 'dc_converter_cost_scale' || !Number.isFinite(value) || !phase.load_densities.length) return null
+  const values = phaseRows(phase, phase.y_axis).map(row => row.value)
+  if (!values.length) return null
+  const [lower, upper] = inferredBounds(values)
+  if (value < lower || value > upper) return null
+  return plot.bottom - (value - lower) / (upper - lower) * plot.height
+}
+
 export function phaseCells(phase: Phase, grayFraction: number) {
   const xs = intervals(phase.load_densities)
   const axis = phase.y_axis ?? 'dc_penetration'
   const isCost = axis === 'dc_converter_cost_scale'
-  const values = phase.y_values?.length ? phase.y_values : (isCost ? phase.dc_converter_cost_scales ?? [] : phase.dc_penetrations)
-  const rows = values.map((value, row) => ({ value, row })).sort((a, b) => a.value - b.value)
-    .filter(({ value }, index, sorted) => index === 0 || value !== sorted[index - 1].value)
+  const rows = phaseRows(phase, axis)
   const coordinates = rows.map(row => row.value)
-  const ys = isCost ? intervals(coordinates) : intervals(coordinates, 0, 1)
+  const ys = intervals(coordinates, isCost ? undefined : [0, 1])
   return rows.flatMap(({ value, row }, index) => phase.load_densities.map((density, col) => {
     const [x1, x2] = xs[col]
     const [y1, y2] = ys[index]

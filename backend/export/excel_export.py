@@ -225,6 +225,7 @@ def _network_rows(result, kb):
             ledger = plan.costs.components(perspective).breakdown_6d
             yield (HORIZON_NAMES[period], PERSPECTIVE_NAMES[perspective], title,
                    *(getattr(ledger, key) for key in type(ledger).model_fields), ledger.total_wan_yr,
+                   plan.static_station_investment_wan, plan.static_line_investment_wan, plan.static_interzone_investment_wan,
                    plan.static_total_investment_wan)
 
 
@@ -253,7 +254,8 @@ def export_excel(result: EvaluationResult, request: PlanningRequest) -> bytes:
            _point_dc_rows(result))
     economics = _sheet(workbook, SHEET_NAMES[5],
                        ("水平年", "口径", "全域方案", *(f"{name}（万元/年）" for name in DIMENSIONS),
-                        "总年费（万元/年）", "静态总投资（万元）"),
+                        "总年费（万元/年）", "站点静态初投资（万元）", "线路静态初投资（万元）",
+                        "跨区联络初投资（万元）", "静态总投资（万元）"),
                        _network_rows(result, default_spec()))
     economics.column_dimensions["C"].width = 37
     stream = BytesIO()

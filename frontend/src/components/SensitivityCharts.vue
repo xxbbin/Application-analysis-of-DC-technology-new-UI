@@ -1,11 +1,12 @@
 ﻿<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { densityCurve, phaseCaption, phaseCells, phaseValueLabel, plot, systemColors } from '../charts'
+import { densityCurve, phaseCaption, phaseCells, phaseValueLabel, phaseYCoordinate, plot, systemColors } from '../charts'
 import { num } from '../presentation'
 import type { PhaseYAxis, Sensitivity } from '../types'
 
 const props = defineProps<{
   data?: Sensitivity; loading: boolean; error: string; grayFraction: number; name: (id: string | null) => string
+  currentScale?: number
 }>()
 const emit = defineEmits<{ slice: [PhaseYAxis, number]; retry: [] }>()
 const hovered = ref('')
@@ -24,6 +25,9 @@ const cells = computed(() => props.data ? phaseCells(props.data.phase_2d, props.
 const curve = computed(() => densityCurve(props.data?.curve_1d.points ?? []))
 const axis = computed(() => props.data?.phase_2d.y_axis ?? 'dc_penetration')
 const isCostAxis = computed(() => axis.value === 'dc_converter_cost_scale')
+const currentScaleY = computed(() => isCostAxis.value && props.data && props.currentScale != null
+  ? phaseYCoordinate(props.data.phase_2d, props.currentScale) : null)
+const scaleTagY = computed(() => Math.min(plot.bottom - 18, Math.max(plot.top + 2, (currentScaleY.value ?? 0) - 20)))
 const axisTitle = computed(() => isCostAxis.value ? '换流造价系数' : '直流渗透率')
 const sliceValue = computed(() => isCostAxis.value ? props.data?.curve_1d.dc_converter_cost_scale : props.data?.curve_1d.dc_penetration)
 const phaseHint = ref('')
@@ -71,6 +75,11 @@ function toggle(sequence: string) {
               :stroke="cell.value === sliceValue ? '#183b57' : '#fff'" />
             <rect v-if="cell.gray" :x="cell.x" :y="cell.y" :width="cell.width" :height="cell.height" fill="url(#phase-hatch)" />
             <title>{{ phaseCaption(cell, name(cell.sequence)) }}</title>
+          </g>
+          <g v-if="currentScaleY != null && currentScale != null" class="phase-scale-marker" pointer-events="none">
+            <line :x1="plot.left" :x2="plot.right" :y1="currentScaleY" :y2="currentScaleY" stroke="#20364c" stroke-dasharray="5 4" />
+            <rect :x="plot.right - 80" :y="scaleTagY" width="76" height="16" rx="7" fill="#fff" fill-opacity=".94" />
+            <text :x="plot.right - 42" :y="scaleTagY + 12" text-anchor="middle">当前 {{ currentScale.toFixed(2) }}×</text>
           </g>
           <text v-for="cell in cells.filter(cell => cell.id.startsWith('0:'))" :key="'x' + cell.id"
             :x="cell.x + cell.width / 2" y="239" text-anchor="middle">{{ num(cell.density) }}</text>

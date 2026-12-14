@@ -15,14 +15,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .core.multi_zone import evaluate_multi_zone
+from .core.multi_zone import evaluate_multi_zone, prepared_horizon_zones
 from .core.schemas import (
     HYBRID, BaseModel, EvaluationResult, Fraction, Horizon, LayingMode, Nonnegative, Perspective, PlanningRequest,
     Positive, SensitivityYAxis, XY,
 )
 from .core.sensitivity import run_1d_load_density_sensitivity, run_2d_phase_diagram
 from .core.spec_loader import default_spec
-from .core.whitebox_load import prepare_zones
 from .export.docx_report import export_docx
 from .export.excel_export import export_excel
 from .export.geojson_export import export_geojson
@@ -256,7 +255,7 @@ def sensitivity(options: SensitivityOptions = Body(default=SensitivityOptions())
     request = _planning(options.planning_request) if options.planning_request is not None else None
     zone = None
     if options.zone_id is not None:
-        zones = prepare_zones(request, options.horizon)[0] if request else []
+        zones = prepared_horizon_zones(request, options.horizon) if request else ()
         zone = next((zone for zone in zones if zone.zone_id == options.zone_id), None)
         if zone is None:
             raise ValueError("灵敏度基准片区不存在")
