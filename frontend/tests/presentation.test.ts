@@ -2,10 +2,20 @@ import { describe, expect, it } from 'vitest'
 import canonical from '../../spec/canonical_spec.json'
 import { createBasemap, defaultBasemap, tiandituTemplate } from '../src/basemap'
 import { densityCurve, phaseCaption, phaseCells } from '../src/charts'
-import { ledgerRows, noDataColor, parityReduction, penetrationColor, planRanking, thresholdHint, tierColor, tierText } from '../src/presentation'
+import { ledgerRows, noDataColor, parityReduction, penetrationBuckets, penetrationColor, penetrationColors,
+  planRanking, thresholdHint, tierColor, tierText } from '../src/presentation'
 import type { Costs, CurvePoint, Decision, Ledger, NetworkPlan, Period, Phase, Tier } from '../src/types'
 
 const perspective = 'social_total_wan_yr' as const
+
+it('地块渗透率五档色带与图例一致，阈值计入较高一档，零值区别于无负荷', () => {
+  const colors = ['#dbe9f6', '#fce588', '#f59e3d', '#e05a3a', '#9e1c28']
+  expect(penetrationColors).toEqual(colors)
+  expect(penetrationBuckets.map(bucket => bucket.label)).toEqual(['<15%', '15–30%', '30–45%', '45–60%', '≥60%'])
+  expect([0, .15, .30, .45, .60].map(penetrationColor)).toEqual(colors)
+  expect([.149999, .299999, .449999, .599999, 1].map(penetrationColor)).toEqual(colors)
+  expect(penetrationColor(null)).toBe('#c8d2dc')
+})
 const decision = (tier: Tier): Decision => ({
   tier, best_sequence_id: 'AC_110_10_04', hybrid_mode: null, is_gray_zone: true,
   dc_advantage_pct: 4.2, industry_threshold_conflict: true,

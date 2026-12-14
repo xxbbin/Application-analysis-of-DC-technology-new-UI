@@ -1,16 +1,20 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
+import type { RegistrationMode, RegistrationPosition, RegistrationPreview } from '../spatial'
 import type { Overlay, PlanningRequest, PlanResult, Preview, Spec } from '../types'
 import ManualEditor from './ManualEditor.vue'
 import PlanImport from './PlanImport.vue'
 import PlatformImport from './PlatformImport.vue'
 
-const props = defineProps<{ spec: Spec; initial?: PlanningRequest; busy: boolean; error: string }>()
+const props = defineProps<{ spec: Spec; initial?: PlanningRequest; busy: boolean; error: string; registrationMode: RegistrationMode }>()
 const emit = defineEmits<{
   close: []; demo: []; benchmark: []; platform: [Preview]; manual: [PlanningRequest]; plan: [PlanResult]
   overlay: [Overlay | null]; preview: [boolean]; fit: []
+  registration: [RegistrationPreview | null]; 'update:registrationMode': [RegistrationMode]
 }>()
 const dialog = ref<HTMLDialogElement>()
+const planImport = ref<InstanceType<typeof PlanImport>>()
+defineExpose({ applyRegistration: (position: RegistrationPosition) => planImport.value?.applyRegistration(position) })
 const tab = ref<'platform' | 'plan' | 'manual'>('platform')
 const docked = ref(false)
 const tabs = [
@@ -54,7 +58,8 @@ async function dock(value: boolean) {
         </nav>
       </div>
       <PlatformImport v-if="tab === 'platform'" @ready="emit('platform', $event)" />
-      <PlanImport v-else-if="tab === 'plan'" :spec="spec" :docked="docked"
+      <PlanImport v-else-if="tab === 'plan'" ref="planImport" :spec="spec" :docked="docked" :registration-mode="registrationMode"
+        @registration="emit('registration', $event)" @update:registration-mode="emit('update:registrationMode', $event)"
         @dock="dock(true)" @overlay="emit('overlay', $event)" @fit="emit('fit')" @ready="emit('plan', $event)" />
       <ManualEditor v-else :benchmark="spec.benchmark" :support="spec.inter_zone_defaults.mutual_support_ratio"
         :initial="initial" @ready="emit('manual', $event)" />

@@ -1,18 +1,23 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api, stored, storeLocal, type AnalyzeMode } from '../api'
 import { num, planningText } from '../presentation'
-import { previewOverlay } from '../spatial'
+import { moveRegistration, previewOverlay, registrationPosition,
+  type RegistrationMode, type RegistrationPosition, type RegistrationPreview } from '../spatial'
 import type { Overlay, PlanResult, Preflight, Registration, Spec, Vision, XY } from '../types'
 
-const props = defineProps<{ spec: Spec; docked: boolean }>()
-const emit = defineEmits<{ overlay: [Overlay | null]; ready: [PlanResult]; dock: []; fit: [] }>()
+const props = defineProps<{ spec: Spec; docked: boolean; registrationMode: RegistrationMode }>()
+const emit = defineEmits<{
+  overlay: [Overlay | null]; ready: [PlanResult]; dock: []; fit: []
+  registration: [RegistrationPreview | null]; 'update:registrationMode': [RegistrationMode]
+}>()
 const key = 'dc-planning.vision-key'
 const file = ref<File>()
 const preview = ref<Preflight>()
 const registration = ref<Registration>({ opacity: props.spec.plan_defaults.opacity })
 const overrides = ref<Record<string, string>>({})
 const cornerText = ref('')
+let initialPosition: { inputs: Registration; corners: string } | undefined
 const epsg = ref<number>()
 const manualColors = ref<{ color: string; code: string; tolerance: number }[]>([])
 const vision = ref<Vision>({ base_url: '', model: '', api_key: stored(key) })
@@ -51,7 +56,64 @@ const overlay = computed(() => {
   catch { return null }
 })
 watch(overlay, value => emit('overlay', value))
-onBeforeUnmount(() => emit('overlay', null))
+const registrationPreview = computed(() => props.docked && overlay.value && preview.value && !isDxf.value && !busy.value
+  ? { plan: preview.value, current: numericRegistration() } : null)
+watch(registrationPreview, value => {
+  if (value && !initialPosition) initialPosition = { inputs: { ...registration.value }, corners: cornerText.value }
+  emit('registration', value)
+})
+onBeforeUnmount(() => { emit('overlay', null); emit('registration', null) })
+
+function applyRegistration(position: RegistrationPosition) {
+  cornerText.value = ''
+  registration.value = { ...position, opacity: registration.value.opacity }
+  error.value = ''
+}
+function resetPosition() {
+  if (!initialPosition) return
+  emit('update:registrationMode', 'paper')
+  cornerText.value = initialPosition.corners
+  registration.value = { ...initialPosition.inputs, opacity: registration.value.opacity }
+  error.value = ''
+  emit('fit')
+}
+function nudgeStep(fine = false) {
+  if (fine) return 5
+  const mpp = registration.value.m_per_pixel ?? preview.value?.scale.m_per_pixel ?? 5
+  return Math.max(10, Math.round(mpp * 5))
+}
+function adjust(change: Parameters<typeof moveRegistration>[2]) {
+  if (!preview.value || !overlay.value) return
+  try {
+    const position = registrationPosition(preview.value, overlay.value)
+    applyRegistration(moveRegistration(preview.value, position, change))
+  } catch (e) { error.value = (e as Error).message }
+}
+const adjustments = computed(() => {
+  const step = nudgeStep()
+  return [
+    { text: '←', label: `向西微移 ${step} 米（按住 Shift 移 5 米）`, dir: [-1, 0] as const },
+    { text: '↑', label: `向北微移 ${step} 米（按住 Shift 移 5 米）`, dir: [0, 1] as const },
+    { text: '↓', label: `向南微移 ${step} 米（按住 Shift 移 5 米）`, dir: [0, -1] as const },
+    { text: '→', label: `向东微移 ${step} 米（按住 Shift 移 5 米）`, dir: [1, 0] as const },
+    { text: '缩小', label: '缩小 1%', change: { scale: .99 } },
+    { text: '放大', label: '放大 1%', change: { scale: 1.01 } },
+    { text: '左旋 0.5°', change: { rotation: -.5 } },
+    { text: '右旋 0.5°', change: { rotation: .5 } },
+  ]
+})
+function clickAdjust(item: (typeof adjustments.value)[number], event: MouseEvent) {
+  if ('dir' in item && item.dir) {
+    const step = nudgeStep(event.shiftKey)
+    adjust({ metres: [item.dir[0] * step, item.dir[1] * step] })
+  } else if ('change' in item && item.change) {
+    adjust(item.change)
+  }
+}
+const registrationModes = [
+  { id: 'paper', label: '拖放图纸' }, { id: 'map', label: '拖动底图' }, { id: 'two-point', label: '两点精准对齐' },
+] as const
+defineExpose({ applyRegistration })
 
 function dxfOptions() {
   const { center_lon, center_lat } = numericRegistration()
@@ -72,6 +134,7 @@ async function loadPreview() {
 function selectFile(event: Event) {
   file.value = (event.target as HTMLInputElement).files?.[0]
   preview.value = undefined
+  initialPosition = undefined
   overrides.value = {}
   void loadPreview()
 }
@@ -115,6 +178,18 @@ const sources: Record<string, string> = {
 <template>
   <section class="plan-panel">
     <form class="panel-content stack" @submit.prevent="analyze(false)">
+      <div v-if="docked && overlay && !isDxf" class="registration-actions">
+        <div class="row-actions" role="group" aria-label="图纸配准模式">
+          <button v-for="mode in registrationModes" :key="mode.id" type="button" :aria-pressed="registrationMode === mode.id"
+            :disabled="busy" @click="emit('update:registrationMode', mode.id)">{{ mode.label }}</button>
+          <button type="button" :disabled="busy" @click="resetPosition">重置位置</button>
+        </div>
+        <div class="row-actions" role="group" aria-label="图纸位置微调">
+          <button v-for="item in adjustments" :key="item.text" type="button" :aria-label="item.label"
+            :title="item.label" :disabled="busy || registrationMode === 'two-point'"
+            @click="clickAdjust(item, $event)">{{ item.text }}</button>
+        </div>
+      </div>
       <label>选择图纸<input type="file" accept=".pdf,.jpg,.jpeg,.png,.dxf" :disabled="busy" @change="selectFile" /></label>
       <datalist id="landuse-options"><option v-for="(land, code) in spec.landuses" :key="code" :value="code">{{ land.name }}</option></datalist>
       <div v-if="file" class="form-grid">
@@ -189,3 +264,10 @@ const sources: Record<string, string> = {
     </form>
   </section>
 </template>
+
+<style scoped>
+.registration-actions { display: grid; gap: 7px; }
+.registration-actions .row-actions { justify-content: flex-start; gap: 5px; }
+.registration-actions button { min-height: 28px; padding: 3px 7px; font-size: .78rem; }
+.registration-actions button[aria-pressed="true"] { background: #185a80; color: white; }
+</style>

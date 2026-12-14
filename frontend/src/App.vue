@@ -1,9 +1,9 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, downloadBlob, downloadName } from './api'
 import { defaultBasemap } from './basemap'
 import { pct, perspectiveLabels, planRanking, planningText } from './presentation'
-import { allocations, type Allocation } from './spatial'
+import { allocations, type Allocation, type RegistrationMode, type RegistrationPreview } from './spatial'
 import { createWorkbench, overrideParcel, settingsChanged, snapshot, withNature } from './state'
 import type { Basemap, Horizon, Nature, Overlay, ParcelInput, Perspective, PlanningRequest, PlanResult,
   PointDCRecommendation, Preview, SearchItem, Sensitivity, Settings, Spec, ViewMode } from './types'
@@ -33,6 +33,11 @@ const basemap = ref<Basemap>({ ...defaultBasemap })
 const selectedParcel = ref<{ id: string; zoneId: string | null }>()
 const previewOverlay = shallowRef<Overlay | null>(null)
 const registeredOverlay = shallowRef<Overlay | null>(null)
+const showRegisteredOverlay = ref(false)
+const registeredOpacity = ref(0)
+const registration = shallowRef<RegistrationPreview | null>(null)
+const registrationMode = ref<RegistrationMode>('paper')
+const inputDialog = ref<InstanceType<typeof DataInputDialog>>()
 const mapView = ref<InstanceType<typeof MapWorkspace>>()
 const results = ref<HTMLElement>()
 const resultsScroll = ref<HTMLElement>()
@@ -65,7 +70,12 @@ const selectedPoint = computed(() => selected.value && period.value?.point_dc_re
 const original = computed(() => analysis.value?.request.parcels?.find(row => row.id === selectedParcel.value?.id))
 const manualRequest = computed(() => analysis.value?.request.zones?.length && !analysis.value.request.parcels?.length
   ? analysis.value.request : undefined)
-const overlay = computed(() => docked.value ? previewOverlay.value : registeredOverlay.value)
+const overlay = computed(() => {
+  if (docked.value) return previewOverlay.value
+  return showRegisteredOverlay.value && registeredOverlay.value
+    ? { ...registeredOverlay.value, opacity: registeredOpacity.value } : null
+})
+watch(registration, value => { if (!value) registrationMode.value = 'paper' })
 const statusText = computed(() => busy.value || (pending.value ? '正在计算双水平年与三口径…' : ''))
 const hasSettingsChanges = computed(() => spec.value && analysis.value && settingsChanged(spec.value, analysis.value.request))
 
@@ -111,6 +121,8 @@ async function evaluateInput(input: PlanningRequest, options?: { label: string; 
       sourceLabel.value = options.label
       selectedParcel.value = undefined
       registeredOverlay.value = options.overlay ?? null
+      showRegisteredOverlay.value = false
+      registeredOpacity.value = registeredOverlay.value?.opacity || spec.value!.plan_defaults.opacity
       const preview = options.preview
       importInfo.value = preview ? planningText([
         '导入 ' + preview.stats.parcel_count + ' 地块 / ' + preview.stats.grid_count + ' 片区',
@@ -171,6 +183,8 @@ function closeInput() {
   showInput.value = false
   docked.value = false
   previewOverlay.value = null
+  registration.value = null
+  registrationMode.value = 'paper'
 }
 async function fitMap() {
   await nextTick()
@@ -305,7 +319,8 @@ onMounted(initialize)
     </div>
     <div class="workspace-grid">
       <div class="map-pane" :class="{ 'with-registration': docked }">
-        <DataInputDialog v-if="spec && showInput" :spec="spec" :initial="manualRequest" :busy="!!statusText" :error="error"
+        <DataInputDialog v-if="spec && showInput" ref="inputDialog" v-model:registration-mode="registrationMode"
+          :spec="spec" :initial="manualRequest" :busy="!!statusText" :error="error" @registration="registration = $event"
           @close="closeInput" @demo="loadDemo" @benchmark="loadManual()" @manual="loadManual" @platform="importPreview"
           @plan="importPlan" @overlay="previewOverlay = $event" @preview="docked = $event" @fit="fitPreview" />
         <section id="map-panel" class="panel work-area" aria-label="空间研判">
@@ -315,8 +330,11 @@ onMounted(initialize)
             </nav>
           </header>
           <MapWorkspace v-if="spec" ref="mapView" :period="period" :perspective="perspective" :mode="mode" :basemap="basemap"
+            v-model:registration-mode="registrationMode" v-model:show-registered-overlay="showRegisteredOverlay"
+            v-model:registered-opacity="registeredOpacity" :has-registered-overlay="!!registeredOverlay" :registration="registration"
             :anchor="spec.plan_defaults.anchor" :zone-id="zoneId" :project="String(dataRevision)"
             :overlay="overlay" :previewing="docked" :gray-fraction="spec.decision_defaults.gray_zone_fraction"
+            @registration-change="inputDialog?.applyRegistration($event)"
             @parcel="inspectParcel" @point="inspectPoint($event, true)" @zone="selectZone" @economy="selectTab('economy'); revealResults()" />
         </section>
       </div>

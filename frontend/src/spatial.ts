@@ -125,6 +125,31 @@ export function footprint(parcels: Parcel[]): Area | null {
   return { type: 'MultiPolygon', coordinates: union(shapes[0], ...shapes.slice(1)) }
 }
 
+const radians = Math.PI / 180
+const eccentricitySquared = 1 - (1 - 1 / 298.257222101) ** 2
+const equatorialRadius = 6378137
+
+// Match backend/ingest/geo_transform.py at the latitude of the drawing's center.
+function metresPerDegree(latitude: number): XY {
+  const phi = latitude * radians
+  const q = 1 - eccentricitySquared * Math.sin(phi) ** 2
+  return [radians * equatorialRadius * Math.cos(phi) / Math.sqrt(q),
+    radians * equatorialRadius * (1 - eccentricitySquared) / q ** 1.5]
+}
+
+export function overlayAxes([a, b, c, d]: XY[]) {
+  // Average opposing edges, as in the backend's least-squares fit of four corners.
+  const axis = (i: number) => [(a[i] + b[i] + c[i] + d[i]) / 4,
+    ((b[i] - a[i]) + (c[i] - d[i])) / 2, ((d[i] - a[i]) + (c[i] - b[i])) / 2]
+  const [lon, ux, vx] = axis(0)
+  const [lat, uy, vy] = axis(1)
+  return { center: [lon, lat] as XY, horizontal: [ux, uy] as XY, vertical: [vx, vy] as XY }
+}
+
+function validLonLat([lon, lat]: XY) {
+  return Math.abs(lon) <= 180 && Math.abs(lat) < 90
+}
+
 export function previewOverlay(plan: Preflight, registration: Registration, anchor: XY): Overlay | null {
   const src = 'data:image/png;base64,' + plan.preview_base64
   if (registration.corners) return { src, corners: registration.corners, opacity: registration.opacity }
@@ -137,12 +162,8 @@ export function previewOverlay(plan: Preflight, registration: Registration, anch
   if (!(Number(sx) > 0 && Number(sy) > 0)) return null
   const lon = registration.center_lon ?? anchor[0]
   const lat = registration.center_lat ?? anchor[1]
-  if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) >= 90) return null
-  const radians = Math.PI / 180
-  const e2 = 1 - (1 - 1 / 298.257222101) ** 2
-  const q = 1 - e2 * Math.sin(lat * radians) ** 2
-  const dx = radians * 6378137 * Math.cos(lat * radians) / Math.sqrt(q)
-  const dy = radians * 6378137 * (1 - e2) / q ** 1.5
+  if (!validLonLat([lon, lat])) return null
+  const [dx, dy] = metresPerDegree(lat)
   const angle = (registration.rotation_deg ?? 0) * radians
   const corners: XY[] = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]
   return {
@@ -154,4 +175,97 @@ export function previewOverlay(plan: Preflight, registration: Registration, anch
         lat + (-x * Math.sin(angle) - y * Math.cos(angle)) / dy]
     }),
   }
+}
+
+export type RegistrationPosition = Required<Pick<Registration, 'center_lon' | 'center_lat' | 'm_per_pixel' | 'rotation_deg'>>
+export type RegistrationMode = 'paper' | 'map' | 'two-point'
+export type RegistrationPreview = { plan: Preflight; current: Registration }
+
+function imageAxes(overlay: Overlay) {
+  const { center, horizontal: [ux, uy], vertical: [vx, vy] } = overlayAxes(overlay.corners)
+  const determinant = ux * vy - uy * vx
+  if (!(Math.abs(determinant) > Math.hypot(ux, uy) * Math.hypot(vx, vy) * 1e-10)) {
+    throw new Error('图纸边界无法配准，请检查比例尺或四角控制点。')
+  }
+  return { center, ux, uy, vx, vy, determinant }
+}
+
+// Returns image fractions from the center, with positive axes right and down.
+export function overlayImageOffset(overlay: Overlay, [lon, lat]: XY): XY {
+  const { center, ux, uy, vx, vy, determinant } = imageAxes(overlay)
+  const x = lon - center[0]
+  const y = lat - center[1]
+  return [(x * vy - y * vx) / determinant, (ux * y - uy * x) / determinant]
+}
+
+export function registrationPosition(plan: Preflight, overlay: Overlay): RegistrationPosition {
+  const { center, ux, uy, determinant } = imageAxes(overlay)
+  const [dx, dy] = metresPerDegree(center[1])
+  return {
+    center_lon: center[0], center_lat: center[1],
+    m_per_pixel: Math.sqrt(Math.abs(determinant) * dx * dy / (plan.width_px * plan.height_px)),
+    rotation_deg: -Math.atan2(uy * dy, ux * dx) / radians,
+  }
+}
+
+function checkedPosition(plan: Preflight, position: RegistrationPosition) {
+  const overlay = previewOverlay(plan, { ...position, opacity: 1 }, [0, 0])
+  if (!(position.m_per_pixel > 1e-5) || !overlay?.corners.every(validLonLat)) {
+    throw new Error('配准后的比例尺或经纬度超出有效范围。')
+  }
+  return position
+}
+
+export function moveRegistration(plan: Preflight, position: RegistrationPosition,
+  { offset = [0, 0], metres = [0, 0], scale = 1, rotation = 0 }: { offset?: XY; metres?: XY; scale?: number; rotation?: number }) {
+  const [dx, dy] = metresPerDegree(position.center_lat)
+  return checkedPosition(plan, {
+    center_lon: position.center_lon + offset[0] + metres[0] / dx,
+    center_lat: position.center_lat + offset[1] + metres[1] / dy,
+    m_per_pixel: position.m_per_pixel * scale,
+    rotation_deg: position.rotation_deg + rotation,
+  })
+}
+
+export function localOffset(center: XY, point: XY): XY {
+  const [dx, dy] = metresPerDegree(center[1])
+  return [(point[0] - center[0]) * dx, (point[1] - center[1]) * dy]
+}
+
+export function solveTwoPointRegistration(plan: Preflight, current: Registration, anchor: XY,
+  imagePointA: XY, mapTargetA: XY, imagePointB: XY, mapTargetB: XY): RegistrationPosition {
+  const overlay = previewOverlay(plan, current, anchor)
+  if (!overlay) throw new Error('请先设置图纸比例尺或四角控制点。')
+  const [uA, vA] = overlayImageOffset(overlay, imagePointA)
+  const [uB, vB] = overlayImageOffset(overlay, imagePointB)
+  // Use image pixels measured from the center, with positive y pointing north.
+  const x = uA * plan.width_px
+  const y = -vA * plan.height_px
+  const u = (uB - uA) * plan.width_px
+  const v = (vA - vB) * plan.height_px
+  const distanceSquared = u * u + v * v
+  if (!(distanceSquared > 1)) throw new Error('两个图上地标需相距超过 1 像素，请选取更远的地标。')
+  if (![mapTargetA, mapTargetB].every(validLonLat)) throw new Error('底图地标的经纬度超出有效范围。')
+
+  // The target vector's metric length depends on the new center latitude.
+  // Recompute the similarity transform until its implied center is stable.
+  let latitude = (mapTargetA[1] + mapTargetB[1]) / 2
+  for (let i = 0; i < 32; i++) {
+    const [dx, dy] = metresPerDegree(latitude)
+    const east = (mapTargetB[0] - mapTargetA[0]) * dx
+    const north = (mapTargetB[1] - mapTargetA[1]) * dy
+    const a = (u * east + v * north) / distanceSquared
+    const b = (u * north - v * east) / distanceSquared
+    const center_lat = mapTargetA[1] - (b * x + a * y) / dy
+    if (Math.abs(center_lat - latitude) < 1e-12) {
+      if (!(Math.hypot(east, north) > 1)) throw new Error('两个底图地标需相距超过 1 米。')
+      return checkedPosition(plan, {
+        center_lon: mapTargetA[0] - (a * x - b * y) / dx, center_lat,
+        m_per_pixel: Math.hypot(a, b), rotation_deg: -Math.atan2(b, a) / radians,
+      })
+    }
+    if (!(Math.abs(center_lat) < 90)) break
+    latitude = center_lat
+  }
+  throw new Error('无法求得有效的图心，请选取相距较远的图上地标并核对底图位置。')
 }

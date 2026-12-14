@@ -19,8 +19,15 @@ export const tiers: Record<Tier, { label: string; color: string }> = {
   T2: { label: '中压混联分供', color: '#a76516' },
   T3: { label: '全直流', color: '#984c86' },
 }
-export const noDataColor = '#81909f'
-export const penetrationColors = ['#d7e8f3', '#9cc5dd', '#65accb', '#3287ae', '#175480']
+export const noDataColor = '#c8d2dc'
+export const penetrationBuckets = [
+  { min: 0, label: '<15%', color: '#dbe9f6' },
+  { min: .15, label: '15–30%', color: '#fce588' },
+  { min: .30, label: '30–45%', color: '#f59e3d' },
+  { min: .45, label: '45–60%', color: '#e05a3a' },
+  { min: .60, label: '≥60%', color: '#9e1c28' },
+]
+export const penetrationColors = penetrationBuckets.map(bucket => bucket.color)
 export const loadSources: Record<string, string> = {
   manual: '人工覆写', platform_load: '平台总负荷', platform_density: '平台负荷密度',
   catalog_density: '用地库密度', excluded: '不计入负荷', zone_mean: '片区均值', mixed: '多种来源',
@@ -30,7 +37,7 @@ export const num = (value: number | null | undefined, digits = 2) =>
   value == null || !Number.isFinite(value) ? '—' : value.toLocaleString('zh-CN', { maximumFractionDigits: digits })
 export const pct = (fraction: number | null | undefined, digits = 1) => fraction == null ? '—' : num(fraction * 100, digits) + '%'
 export const signedPct = (percent: number | null | undefined) => percent == null ? '—' : (percent > 0 ? '+' : '') + num(percent, 2) + '%'
-export const tierColor = (decision?: Decision) => decision?.tier ? tiers[decision.tier].color : noDataColor
+export const tierColor = (decision?: Decision) => decision?.tier ? tiers[decision.tier].color : '#81909f'
 export const tierText = (decision?: Decision) => decision?.tier ? decision.tier + ' ' + tiers[decision.tier].label : '待研判'
 export const thresholdHint = (decision: Decision | undefined, threshold: number) =>
   decision?.industry_threshold_conflict ? pct(threshold, 0) + ' 经验门槛冲突 · ' + decision.reasons.map(r => planningText(r.message)).join(' ') : ''
@@ -78,8 +85,11 @@ export function summarizePoints(points: readonly PointDCRecommendation[], perspe
 }
 
 export function penetrationColor(value: number | null) {
-  if (value === null) return noDataColor
-  return penetrationColors[Math.min(4, Math.max(0, Math.floor(value * 5)))]
+  if (value === null || !Number.isFinite(value)) return noDataColor
+  for (let i = penetrationBuckets.length - 1; i > 0; i--) {
+    if (value >= penetrationBuckets[i].min) return penetrationColors[i]
+  }
+  return penetrationColors[0]
 }
 export function parityReduction(current: number, parity: number | null | undefined) {
   return parity == null || current <= 0 ? null : Math.max(0, 1 - parity / current)
