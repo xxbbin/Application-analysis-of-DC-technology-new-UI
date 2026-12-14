@@ -1,5 +1,7 @@
 ﻿"""按经济口径给出四档研判、临界灰区和经验门槛冲突归因。"""
 
+from math import fsum
+
 from .schemas import DecisionReason, TierDecision
 
 
@@ -45,12 +47,12 @@ def assess_tier(perspective, penetration, best_id, best_type, ac_cost, dc_cost, 
     )
 
 
-def judge_zone(zone, candidates, perspective, kb):
+def judge_zone(zone, candidates, perspective, kb, point_dc_recommendations=()):
     ac = best_candidate((r for r in candidates.values() if r.system_type == "AC"), perspective)
     dc = best_candidate((r for r in candidates.values() if r.system_type != "AC"), perspective)
     winner = best_candidate((r for r in (ac, dc) if r), perspective)
     hybrid = dc.hybrid_split if dc else None
-    return assess_tier(
+    decision = assess_tier(
         perspective, zone.dc_penetration, winner.sequence_id if winner else None,
         winner.system_type if winner else None,
         getattr(ac.costs, perspective) if ac else None, getattr(dc.costs, perspective) if dc else None, kb,
@@ -58,6 +60,16 @@ def judge_zone(zone, candidates, perspective, kb):
         density=zone.load_density_mw_per_km2, link_km=hybrid.trunk.length_km if hybrid else None,
         mix_penalty=hybrid.local_mix_wan_yr if hybrid else 0,
     )
+    if decision.tier in ("T0", "T1"):
+        recommended = [comparison for point in point_dc_recommendations
+                       if (comparison := point.costs_by_perspective[perspective]).recommended]
+        if recommended:
+            saving = fsum(point.saving_wan_yr for point in recommended)
+            decision.reasons.append(DecisionReason(
+                code="point_dc", message=f"主网维持交流，建议在 {len(recommended)} 处高直重点地块实施点状直流直供"
+                f"（合计年省 {saving:.2f} 万元）。",
+            ))
+    return decision
 
 
 def best_candidate(candidates, perspective):

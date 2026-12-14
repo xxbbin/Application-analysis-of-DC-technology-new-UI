@@ -20,3 +20,14 @@ def max_loss_hours(t_max_hours: float) -> float:
 
 def energy_cost_wan(power_mw: float, hours: float, price_yuan_per_kwh: float) -> float:
     return 0.1 * power_mw * hours * price_yuan_per_kwh
+
+
+def pv_savings(zone, direct_dc_mw, kb, request) -> tuple[float, float]:
+    gamma = request.gamma_pv if zone.gamma_pv is None else zone.gamma_pv
+    defaults = kb.pv_dc_defaults
+    macro = kb.macro_defaults
+    t_max = request.t_max_hours or macro.t_max_hours_default
+    price = request.electricity_price_yuan_per_kwh or macro.electricity_price_yuan_per_kwh
+    efficiency_gain = defaults.eta_dc_dcdc - defaults.eta_pv_inverter * defaults.eta_ac_rectifier
+    local_power = gamma * direct_dc_mw
+    return energy_cost_wan(local_power * efficiency_gain, t_max, price), local_power * defaults.pv_inverter_cost_diff_wan_per_mw_yr

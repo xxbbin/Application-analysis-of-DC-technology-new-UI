@@ -10,6 +10,7 @@ from backend.core.schemas import HYBRID, PERSPECTIVES, EvaluationResult, Plannin
 HORIZONS = ("near", "far")
 PERSPECTIVE_NAMES = dict(zip(PERSPECTIVES, ("全社会综合", "电网侧综合", "电网侧纯财务")))
 HORIZON_NAMES = {"near": "近期（2026–2030）", "far": "远期（2030–2035）"}
+HYBRID_MODE_NAMES = {"shared_110kv": "站内合建直降换流", "dedicated_110kv": "独立换流站"}
 
 
 def selected_network(horizon, perspective):
@@ -112,6 +113,21 @@ def _zone_features(result):
                           for year in HORIZONS if zid in (horizon := getattr(result, year)).zones})
 
 
+def _point_dc_features(result):
+    for period in HORIZONS:
+        for point in getattr(result, period).point_dc_recommendations:
+            primary = point.costs_by_perspective[result.perspective]
+            if not primary.recommended:
+                continue
+            properties = point.model_dump(mode="json", exclude={"geometry"})
+            geometry = ({"type": "Point", "coordinates": list(point.center_lonlat)} if point.center_lonlat
+                        else _geometry(point.geometry))
+            yield _feature(
+                f"point_dc:{period}:{point.zone_id}:{point.parcel_id}", "point_dc", geometry,
+                horizon=period, **properties, **primary.model_dump(mode="json"),
+            )
+
+
 def _line(points):
     return {"type": "LineString", "coordinates": [list(point) for point in points]}
 
@@ -166,4 +182,5 @@ def _line_features(result):
 
 def export_geojson(result: EvaluationResult, request: PlanningRequest | None = None) -> dict:
     return {"type": "FeatureCollection", "project_name": result.project_name, "perspective": result.perspective,
-            "features": [*_parcel_features(result, request), *_zone_features(result), *_line_features(result)]}
+            "features": [*_parcel_features(result, request), *_zone_features(result), *_line_features(result),
+                         *_point_dc_features(result)]}

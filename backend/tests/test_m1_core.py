@@ -9,11 +9,12 @@ from pathlib import Path
 from pydantic import ValidationError
 from shapely.geometry import box
 
-from backend.core.finance import capital_recovery_factor
+from backend.core.finance import capital_recovery_factor, max_loss_hours
 from backend.core.hybrid_solver import hybrid_networks
 from backend.core.judge import assess_tier
 from backend.core.layer_solvers import ACLayerSolver
 from backend.core.multi_zone import evaluate_horizon, evaluate_multi_zone
+from backend.core.point_dc import evaluate_point_dc_recommendations
 from backend.core.projection import LocalProjection, edge_distance, minimum_spanning_edges
 from backend.core.schemas import (
     AnnualCostComponents, GridInput, HYBRID, LOAD_ITEMS, PERSPECTIVES,
@@ -41,7 +42,7 @@ def parcel(code, *, parcel_id=None, load_kw=None, geometry=None, **properties):
     )
 
 
-def synthetic(scattered=False, p=8, nature="new", gamma=0):
+def synthetic(scattered=False, p=6, nature="new", gamma=0):
     size = 5500
     parcels = []
     for i, code in enumerate(("B42", "U15", "M0")):
@@ -309,16 +310,36 @@ class M1CoreTests(unittest.TestCase):
             for ll, xy in zip(edge.coordinates_lonlat, edge.coordinates_m):
                 self.assertLess(dist(proj.forward(*ll), xy), 1e-5)
 
-    def test_m1a_main_transformer_and_m1b_automatic_comparison(self):
-        result = self.compact.zones["test"].candidates[HYBRID]
-        detail, main, vsc = result.hybrid_split, result.layers[0], result.layers[2]
-        self.assertEqual(detail.mode, "M1-a")
-        self.assertAlmostEqual(detail.p_station_total, detail.p_ac_10kv + detail.p_dc_10kv, delta=1e-10)
-        self.assertAlmostEqual(main.station_load_mw, detail.p_station_total, delta=1e-10)
-        self.assertAlmostEqual(main.feeder_load_mw + main.feeder_loss_mw, detail.p_ac_10kv, delta=1e-10)
+    def test_shared_110kv_dual_bus_conservation_and_dedicated_comparison(self):
+        request = synthetic(p=3).model_copy(update={"coincidence_factor": .9})
+        zone_result = evaluate_horizon(request, "far", self.kb).zones["test"]
+        result = zone_result.candidates[HYBRID]
+        zone = zone_result.zone
+        detail, main, vsc = result.hybrid_split, result.layers[0], result.layers[-2]
+        self.assertEqual(detail.mode, "shared_110kv")
+        self.assertIn(detail.ac_backbone_sequence_id, ("AC_110_10_04", "AC_110_20_04"))
+        self.assertFalse(any(
+            n.detail.mode == "shared_110kv" and n.detail.ac_backbone_sequence_id == "AC_35_10_04"
+            for n in hybrid_networks(zone, request, self.kb)
+        ))
+        self.assertEqual(detail.a_ac_km2, zone.area_km2)
+        self.assertEqual(detail.lambda_dc_sub, 1)
+        core_dc = fsum(p.dc_load_mw for p in zone.parcels if p.id in detail.dc_parcel_ids)
+        self.assertAlmostEqual(detail.p_dc_sub_mw, .9 * core_dc, delta=1e-10)
+        self.assertAlmostEqual(detail.p_ac_sub_mw + detail.p_dc_sub_mw, zone.peak_load_mw, delta=1e-10)
+        self.assertAlmostEqual(detail.p_ac_sub_mw * detail.lambda_ac_sub + detail.p_dc_sub_mw,
+                               zone.peak_load_mw * zone.dc_penetration, delta=1e-10)
+        self.assertAlmostEqual(result.costs.social.interface_wan_yr,
+                               detail.p_ac_sub_mw * detail.lambda_ac_sub
+                               * self.kb.terminal_interface.ac_bus_dc_load_rectifier_wan_per_mw_yr, delta=1e-10)
+        self.assertAlmostEqual(detail.p_110_total, detail.p_ac_110kv + detail.p_dc_110kv, delta=1e-10)
+        self.assertAlmostEqual(main.station_load_mw + main.station_loss_mw, detail.p_ac_110kv, delta=1e-10)
+        self.assertAlmostEqual(main.feeder_load_mw + main.feeder_loss_mw, main.station_load_mw, delta=1e-10)
         self.assertAlmostEqual(vsc.station_load_mw, detail.p_dc_mv_mw + vsc.feeder_loss_mw + detail.trunk.peak_loss_mw, delta=1e-10)
-        self.assertAlmostEqual(vsc.station_load_mw + vsc.station_loss_mw, detail.p_dc_10kv, delta=1e-10)
-        self.assertAlmostEqual(result.traces[0].result_value, main.station_load_mw, delta=1e-10)
+        self.assertAlmostEqual(vsc.station_load_mw + vsc.station_loss_mw, detail.p_dc_110kv, delta=1e-10)
+        self.assertAlmostEqual(result.traces[0].result_value, detail.p_110_total, delta=1e-10)
+        self.assertEqual(result.traces[0].step_name, "110kV 受电功率守恒")
+        self.assertEqual(len([layer for layer in result.layers if layer.system_type == "DC"]), 2)
         self.assertTrue(all(audit.passed for layer in result.layers for audit in layer.audits))
         self.assertTrue(all(a.passed for a in detail.trunk.audits))
         self.assertLessEqual(detail.trunk.voltage_drop_pct, 5.5)
@@ -328,16 +349,72 @@ class M1CoreTests(unittest.TestCase):
         expected_loss = (trunk.circuits * 2 * self.kb.macro_defaults.gamma_loss
                          * (trunk.feeder_power_mw / 20)**2 * conductor.r0_ohm_per_km * trunk.length_km)
         self.assertAlmostEqual(trunk.peak_loss_mw, expected_loss, delta=1e-10)
-        zone = self.compact.zones["test"].zone
-        req = synthetic()
-        variants = hybrid_networks(zone, req, self.kb)
-        self.assertEqual({r.detail.mode for r in variants}, {"M1-a", "M1-b"})
-        self.assertTrue(any(r.detail.mode == "M1-b" and all(layer.feasible for layer in r.layers) for r in variants))
-        large = evaluate_horizon(synthetic(p=30), "far", self.kb).zones["test"].candidates[HYBRID]
+        mix = self.kb.mix_penalty_defaults
+        dc_investment = fsum(layer.equip_investment_wan for layer in result.layers if layer.system_type == "DC")
+        self.assertAlmostEqual(detail.local_mix_wan_yr, (dc_investment + trunk.investment_wan) * (
+            mix.inventory_holding_rate * mix.spare_ratio_dc + mix.extra_om_rate_dc), delta=1e-10)
+        req = synthetic(p=9)
+        overlap = evaluate_horizon(req, "far", self.kb).zones["test"]
+        variants = hybrid_networks(overlap.zone, req, self.kb)
+        self.assertEqual({r.detail.mode for r in variants}, {"shared_110kv", "dedicated_110kv"})
+        self.assertTrue(any(r.detail.mode == "dedicated_110kv" and all(layer.feasible for layer in r.layers) for r in variants))
+        self.assertEqual(overlap.candidates[HYBRID].hybrid_split.mode, "shared_110kv")
+        large = evaluate_horizon(synthetic(p=70), "far", self.kb).zones["test"].candidates[HYBRID]
         self.assertTrue(large.feasible)
-        self.assertEqual(large.hybrid_split.mode, "M1-b")
-        self.assertGreater(large.hybrid_split.p_dc_sub_mw, 80)
-        self.assertIsNone(large.hybrid_split.p_dc_10kv)
+        self.assertEqual(large.hybrid_split.mode, "dedicated_110kv")
+        self.assertGreater(large.hybrid_split.p_dc_sub_mw, 150)
+        self.assertEqual(large.hybrid_split.p_110_total, large.upstream_load_mw)
+
+    def test_point_dc_2mw_economics_thresholds_and_breakeven(self):
+        request = test_request(coincidence_factor=.6)
+        inputs = [
+            parcel(code, load_kw=2000, geometry=rectangle(i * 150, 0, 100, 100),
+                   custom_dc_penetration=1 if code in ("B42", "U15") else None)
+            for i, code in enumerate(("B42", "U15", "G1", "G3", "ROAD", "E1"))
+        ]
+        inputs.extend([
+            parcel("B42", parcel_id="rigid", load_kw=160),
+            parcel("U15", parcel_id="below-rigid", load_kw=140),
+            parcel("B2", parcel_id="below-general", load_kw=250),
+        ])
+        parcels = [calculate_parcel(row, request, "far", self.kb) for row in inputs]
+        zone = SubZoneInput(zone_id="test", area_km2=1, peak_load_mw=10, dc_penetration=.1, parcels=parcels)
+        points = evaluate_point_dc_recommendations(zone, request, self.kb)
+        self.assertEqual({point.parcel_id for point in points}, {"B42", "U15", "rigid"})
+        self.assertEqual(points, sorted(points, key=lambda point: point.costs_by_perspective[SOCIAL].saving_wan_yr,
+                                        reverse=True))
+        macro = self.kb.macro_defaults
+        r, ce, hours = macro.discount_rate, macro.electricity_price_yuan_per_kwh, macro.t_max_hours_default
+        tau = max_loss_hours(hours)
+        pv = request.model_copy(update={"gamma_pv": .2})
+        with_pv = {point.parcel_id: point for point in evaluate_point_dc_recommendations(zone, pv, self.kb)}
+        for point in points[:2]:
+            self.assertIn(point.code, ("B42", "U15"))
+            load = point.dc_load_mw
+            self.assertEqual(point.total_load_mw, 2)
+            self.assertEqual(load, 2)
+            self.assertIsNotNone(point.center_lonlat)
+            self.assertEqual(point.ac_equipment.installed_capacity_mva, 3)
+            self.assertEqual(point.point_dc_equipment.installed_capacity_mva, 3)
+            ac_cost = ((24 * load / 2 + 28 * 3) * (capital_recovery_factor(r, 25) + .025)
+                       + .1 * ce * (3 * .00115 * macro.tau0_hours + 3 * .0085 * (load / (.92 * 3))**2 * tau))
+            dc_loss = .1 * ce * (.002 * 3 * macro.tau0_hours + .0062 * load * hours + .0032 * load**2 / 3 * tau)
+            dc_rate = capital_recovery_factor(r, 20) + .028
+            dc_cost = (18 + 48 * 3) * dc_rate + dc_loss
+            for perspective, comparison in point.costs_by_perspective.items():
+                expected_ac = ac_cost + (24.5 * load if perspective == SOCIAL else 0)
+                self.assertAlmostEqual(comparison.ac_cost_wan_yr, expected_ac, delta=1e-8)
+                self.assertAlmostEqual(comparison.point_dc_cost_wan_yr, dc_cost, delta=1e-8)
+                self.assertAlmostEqual(comparison.saving_wan_yr, expected_ac - dc_cost, delta=1e-8)
+                self.assertAlmostEqual(comparison.saving_pct, 100 * (expected_ac - dc_cost) / expected_ac, delta=1e-8)
+                self.assertAlmostEqual(comparison.breakeven_dc_cost_scale * 48 * 3 * dc_rate + 18 * dc_rate + dc_loss,
+                                       expected_ac, delta=1e-8)
+                self.assertEqual(comparison.recommended, perspective == SOCIAL)
+            self.assertGreater(point.costs_by_perspective[SOCIAL].saving_wan_yr, 0)
+            powered = with_pv[point.parcel_id]
+            self.assertEqual(powered.point_dc_equipment, point.point_dc_equipment)
+            self.assertLess(powered.costs_by_perspective[SOCIAL].point_dc_cost_wan_yr, dc_cost)
+            self.assertEqual(powered.costs_by_perspective[UTILITY], point.costs_by_perspective[UTILITY])
 
     def test_colocated_vsc_load_placed_on_one_main_station(self):
         zone = SubZoneInput(zone_id="main", area_km2=10, peak_load_mw=160, laying_mode="cable")
@@ -382,7 +459,11 @@ class M1CoreTests(unittest.TestCase):
         self.assertAlmostEqual(cost["AC_110_20_04"], cost["DC_10_0375"] * .5, delta=1e-8)
         self.assertEqual(cost["DC_10_0375"], cost["DC_20_15_0375"])
         self.assertLess(cost[HYBRID], cost["DC_10_0375"])
-        self.assertAlmostEqual(cost[HYBRID], cost["DC_10_0375"] * hybrid.hybrid_split.p_dc_sub_mw / result.zone.peak_load_mw, delta=1e-8)
+        split = hybrid.hybrid_split
+        ac_zone = result.zone.model_copy(update={"peak_load_mw": split.p_ac_sub_mw})
+        ac_retrofit = compute_existing_retrofit_cost(ac_zone, split.ac_backbone_sequence_id, self.kb, .07)
+        self.assertAlmostEqual(cost[HYBRID], ac_retrofit + cost["DC_10_0375"] * split.p_dc_sub_mw
+                               / result.zone.peak_load_mw, delta=1e-8)
         base = compute_existing_retrofit_cost(result.zone, HYBRID, self.kb, .07, 5)
         self.assertAlmostEqual(compute_existing_retrofit_cost(result.zone, HYBRID, self.kb, .07, 10), 2 * base)
         for candidate in result.candidates.values():

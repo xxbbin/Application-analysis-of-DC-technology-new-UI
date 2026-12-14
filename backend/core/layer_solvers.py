@@ -314,3 +314,21 @@ class DCLayerSolver(BaseLayerSolver):
 
 def create_layer_solver(system_type, kb, request, zone):
     return {"AC": ACLayerSolver, "DC": DCLayerSolver}[system_type](kb, request, zone)
+
+
+def solve_sequence_layers(zone, sequence, kb, request):
+    layers = []
+    traces = []
+    power = zone.peak_load_mw
+    if power:
+        for layer in sorted(sequence.layers, key=lambda item: item.layer_index, reverse=True):
+            solver = create_layer_solver(layer.system_type, kb, request, zone)
+            result = solver.solve_layer(layer, power)
+            layers.append(result)
+            power = result.station_load_mw + result.station_loss_mw
+            traces.append(FormulaTraceItem(
+                step_name=f"L{layer.layer_index} 逆序功率级联", formula="P_station + ΔP_station",
+                substituted=f"{result.station_load_mw:.9g} + {result.station_loss_mw:.9g}",
+                result_value=power, unit="MW",
+            ))
+    return layers[::-1], power, traces

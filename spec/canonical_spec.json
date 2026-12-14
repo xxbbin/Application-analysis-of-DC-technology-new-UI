@@ -1,7 +1,7 @@
 {
   "metadata": {
-    "version": "1.1.0",
-    "description": "M1 交直流规划权威参数契约",
+    "version": "1.2.0",
+    "description": "区域交直流规划权威参数契约",
     "currency": "万元 (10k CNY)",
     "power_unit": "MW / MVA",
     "length_unit": "km",
@@ -1086,14 +1086,33 @@
     "A1/A2": "A2",
     "城市道路": "ROAD"
   },
+  "point_dc_defaults": {
+    "min_dc_load_mw": 0.30,
+    "rigid_dc_codes": ["B42", "S4", "S41", "S42", "U15", "S2", "S3", "U14"],
+    "rigid_min_dc_load_mw": 0.15,
+    "rectifier_fixed_cost_wan": 18.0,
+    "rectifier_capacity_cost_wan_per_mva": 48.0,
+    "k_rs": 1.30,
+    "unit_capacities_mva": [0.25, 0.5, 0.8, 1.0, 1.5, 2.0],
+    "allowed_unit_counts": [1, 2, 3, 4],
+    "ac_allowed_unit_counts": [1, 2, 3, 4],
+    "conv_c0": 0.0020,
+    "conv_c1": 0.0062,
+    "conv_c2": 0.0032,
+    "life_years": 20,
+    "om_rate": 0.028
+  },
   "hybrid_vsc_defaults": {
-    "upstream_voltage_kv": 10,
-    "calc_voltage_kv": 20,
+    "upstream_voltage_kv": 110.0,
+    "calc_voltage_kv": 20.0,
     "unit_capacities_mva": [
-      5,
-      10,
-      15,
-      20
+      5.0,
+      10.0,
+      15.0,
+      20.0,
+      30.0,
+      40.0,
+      50.0
     ],
     "allowed_unit_counts": [
       2,
@@ -1102,33 +1121,33 @@
     ],
     "k_rs": 1.5,
     "require_n_minus_1": true,
-    "station_fixed_cost_wan": 420,
-    "station_capacity_cost_wan_per_mva": 50,
-    "dccb_cost_wan_per_feeder": 110,
-    "conv_c0": 0.0026,
-    "conv_c1": 0.0068,
-    "conv_c2": 0.0038,
+    "station_fixed_cost_wan": 480.0,
+    "station_capacity_cost_wan_per_mva": 56.0,
+    "dccb_cost_wan_per_feeder": 110.0,
+    "conv_c0": 0.0028,
+    "conv_c1": 0.0072,
+    "conv_c2": 0.0040,
     "life_years": 20,
     "om_rate": 0.028
   },
   "hybrid_rules": {
     "cutoffs": [
-      0.6,
-      0.5,
-      0.4,
-      0.3
+      0.60,
+      0.50,
+      0.45,
+      0.40,
+      0.35
     ],
     "min_parcel_dc_mw": 0.2,
     "neighborhood_m": 150,
     "cluster_m": 50,
-    "min_subnet_mw": 1.5,
-    "min_ac_mw": 1,
+    "min_subnet_mw": 2.0,
+    "min_ac_mw": 1.0,
     "small_cluster_dc_mw": 3,
     "lead_area_fraction": 0.25,
     "min_area_km2": 0.05,
-    "m1a_max_mw": 80,
-    "m1b_min_mw": 20,
-    "local_tools_factor": 0.35,
+    "dedicated_min_mw": 20.0,
+    "local_tools_factor": 0.0,
     "g1_barrier_area_m2": 35000
   },
   "pv_dc_defaults": {

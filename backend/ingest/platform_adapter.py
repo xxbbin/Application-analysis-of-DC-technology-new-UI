@@ -213,8 +213,9 @@ def demo_platform_package():
 
         grids.append({"type": "Feature", "id": key, "properties": {"zone_name": name, "laying_mode": "cable"},
                       "geometry": geometry(-20, -20, 5500, 5500)})
-        for index, (code, total) in enumerate((("B42", 8000), ("U15", 8000), ("M0", 8000),
-                                               ("H14", 36000), ("R2", 8000))):
+        # 两片区使用相同的模拟负荷，由地块净距区分集聚分供与点状直供。
+        for index, (code, total) in enumerate((("B42", 5500), ("U15", 5500), ("M0", 8000),
+                                               ("H14", 24750), ("R2", 5500))):
             if index < 3:
                 x, y = (index * 1760, 275) if dispersed else ((0, 150, 375)[index], 40)
                 width, height = 150, 150

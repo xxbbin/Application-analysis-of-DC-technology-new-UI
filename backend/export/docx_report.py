@@ -10,16 +10,17 @@ from docx.shared import Cm, Pt, RGBColor
 from backend.core.schemas import HYBRID, PERSPECTIVES, EvaluationResult, PlanningRequest
 from backend.core.spec_loader import default_spec
 from .excel_export import LEDGER_NOTES, SOURCE_NAMES
-from .geojson_export import HORIZONS, HORIZON_NAMES, PERSPECTIVE_NAMES, selected_network
+from .geojson_export import HYBRID_MODE_NAMES, HORIZONS, HORIZON_NAMES, PERSPECTIVE_NAMES, selected_network
 
 TITLE = "区域交直流技术应用研判与电压等级序列选型计算书"
 HEADINGS = (
     "一、核心研判结论与近远期分阶段演进建议",
     "二、规划片区输入条件与负荷来源溯源",
     "三、三口径经济比选总表与六维年费用",
-    "四、M1 交直流混联分供极核拆解与 MST 干线配置",
+    "四、中压交直流混联分供与干线配置",
     "五、推荐方案各片区分层配置、N-1 与压降审计、白盒计算",
     "六、跨片区联络与多标准惩罚明细",
+    "七、点状直流直供示范节点",
 )
 DIMENSIONS = ("站建", "线建", "运维", "网损及可靠性", "接口及联络等调整", "多标准")
 
@@ -143,7 +144,7 @@ def _economics(doc, result, kb):
         _table(doc, ("规划片区", "口径", "可行候选", "年费 万元", "平价系数", "平价降幅"), zone_rows)
 
 
-def _hybrid(doc, result):
+def _hybrid(doc, result, kb):
     doc.add_heading(HEADINGS[3], level=1)
     for period in HORIZONS:
         doc.add_heading(HORIZON_NAMES[period], level=2)
@@ -155,21 +156,42 @@ def _hybrid(doc, result):
                 detail = "；".join(candidate.failed_reasons) if candidate else "候选集未包含混联分供"
                 doc.add_paragraph(detail)
                 continue
-            mode = "10kV 母线同址模块化电压源换流器" if split.mode == "M1-a" else "110kV/±10kV 独立换流站"
-            doc.add_paragraph(f"{split.mode}，{mode}。直流极核面积 {_number(split.a_dc_km2)} km²，"
-                              f"极核负荷 {_number(split.p_dc_sub_mw)} MW，内部渗透率 {_ratio(split.lambda_dc_sub)}。"
+            doc.add_paragraph(f"{HYBRID_MODE_NAMES[split.mode]}。直流采用 110kV/±10kV 和 ±10kV/±375V 两级变换。"
+                              f"交流底盘采用{_seq(split.ac_backbone_sequence_id, kb)}，覆盖全片区 "
+                              f"{_number(split.a_ac_km2)} km²，承载 {_number(split.p_ac_sub_mw)} MW。"
+                              f"直流极核面积 {_number(split.a_dc_km2)} km²，纯直流分供 {_number(split.p_dc_sub_mw)} MW。"
                               f"最小生成树干线 {_number(split.l_mst_km)} km，接入专线 {_number(split.l_lead_km)} km。")
             doc.add_paragraph("极核地块 " + "、".join(split.dc_parcel_ids))
             doc.add_paragraph(f"干线截面 {split.trunk.section_mm2 or '—'} mm²，回路 {split.trunk.circuits}，"
                               f"干线压降 {split.trunk.voltage_drop_pct:.3f}%，换流器装机 {_number(split.vsc_capacity_mva)} MVA。")
-            if split.mode == "M1-a":
-                doc.add_paragraph("110/10kV 主变功率守恒。"
-                                  f"交流侧折算 {split.p_ac_10kv:.6f} MW + "
-                                  f"直流侧折算 {split.p_dc_10kv:.6f} MW = "
-                                  f"主变承载 {split.p_station_total:.6f} MW。"
-                                  f"直流中压负荷 {split.p_dc_mv_mw:.6f} MW，"
-                                  f"换流器直流出口 {split.p_vsc_out_mw:.6f} MW。")
+            doc.add_paragraph("110kV 受电功率守恒。"
+                              f"交流侧受电 {split.p_ac_110kv:.6f} MW + "
+                              f"直流侧受电 {split.p_dc_110kv:.6f} MW = "
+                              f"合计受电 {split.p_110_total:.6f} MW。"
+                              f"直流中压负荷 {split.p_dc_mv_mw:.6f} MW，"
+                              f"换流器直流出口 {split.p_vsc_out_mw:.6f} MW。")
             _audits(doc, split.trunk.audits)
+
+
+def _point_dc(doc, result):
+    doc.add_heading(HEADINGS[6], level=1)
+    for period in HORIZONS:
+        horizon = getattr(result, period)
+        doc.add_heading(HORIZON_NAMES[period], level=2)
+        points = [(point, cost) for point in horizon.point_dc_recommendations
+                  if (cost := point.costs_by_perspective[result.perspective]).recommended]
+        if not points:
+            doc.add_paragraph("当前主评估口径下无推荐示范节点。")
+            continue
+        doc.add_paragraph(f"按{PERSPECTIVE_NAMES[result.perspective]}口径推荐 {len(points)} 处。"
+                          f"预计合计年省 {_number(sum(cost.saving_wan_yr for _, cost in points))} 万元。")
+        _table(doc, ("片区 / 地块", "用地", "直流负荷 MW", "整流装机 MVA", "交流年费 万元",
+                     "直供年费 万元", "年节余 万元", "平价系数"), [
+            (f"{point.zone_id} / {point.parcel_id}\n{point.name}", point.code, _number(point.dc_load_mw),
+             _number(point.point_dc_equipment.installed_capacity_mva), _number(cost.ac_cost_wan_yr),
+             _number(cost.point_dc_cost_wan_yr), _number(cost.saving_wan_yr), _number(cost.breakeven_dc_cost_scale))
+            for point, cost in points
+        ])
 
 
 def _audits(doc, audits):
@@ -273,9 +295,10 @@ def export_docx(result: EvaluationResult, request: PlanningRequest) -> bytes:
     _conclusions(doc, result, kb)
     _conditions(doc, result, request, kb)
     _economics(doc, result, kb)
-    _hybrid(doc, result)
+    _hybrid(doc, result, kb)
     _engineering(doc, result, kb)
     _interzone(doc, result)
+    _point_dc(doc, result)
     stream = BytesIO()
     doc.save(stream)
     return stream.getvalue()

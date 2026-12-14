@@ -1,14 +1,14 @@
-﻿"""高直核剥离、几何干线及 M1-a / M1-b 接入层级比选。"""
+﻿"""混联双母线分供、几何干线及 110kV 直降接入比选。"""
 
 from dataclasses import dataclass
-from math import ceil, floor, fsum, sqrt
+from math import ceil, floor, fsum, isclose, sqrt
 
 from shapely import union_all
 from shapely.geometry import LineString, Point
 from shapely.ops import nearest_points
 
 from .finance import energy_cost_wan
-from .layer_solvers import ACLayerSolver, DCLayerSolver, constraint
+from .layer_solvers import DCLayerSolver, constraint, solve_sequence_layers
 from .projection import distance_edge, edge_distance, minimum_spanning_edges, projection_for
 from .schemas import FormulaTraceItem, HybridSplitDetail, TrunkDetail, VoltageLayerSpec
 
@@ -47,10 +47,11 @@ def _components(ids, shapes, max_distance, barriers):
 
 def _geometry_candidates(zone, kb, request, projection):
     rules = kb.hybrid_rules
+    low_base_codes = {code for code, land_use in kb.landuses.items() if land_use.low_load_base_warning}
     eligible = {
         p.id: p for p in zone.parcels
         if p.status == "active" and not p.low_load_base_warning and not p.is_void_barrier
-        and p.geometry and p.total_load_mw > 0
+        and p.code not in low_base_codes and p.geometry and p.total_load_mw > 0
     }
     if not eligible:
         return
@@ -90,7 +91,7 @@ def _geometry_candidates(zone, kb, request, projection):
             closest = sorted((min(edge_distance(unions[i], unions[j]) for j in keep), i) for i in pending)
             for distance, i in closest:
                 cluster = clusters[i]
-                demand = fsum(eligible[key].total_load_mw for key in cluster) * coincidence
+                demand = fsum(dc[key] for key in cluster)
                 line = solve_trunk(solver, mv, demand, solver.kq * distance / 1000)
                 line_cost = line.capex_wan_yr + line.om_wan_yr + line.loss_wan_yr
                 if line_cost <= rectifier * fsum(dc[key] for key in cluster):
@@ -103,34 +104,37 @@ def _geometry_candidates(zone, kb, request, projection):
         if final in tried:
             continue
         tried.add(final)
-        p_dc = fsum(eligible[key].total_load_mw for key in final) * coincidence
+        p_dc = coincidence * fsum(eligible[key].dc_load_mw for key in final)
         p_ac = zone.peak_load_mw - p_dc
+        zone_dc = zone.peak_load_mw * zone.dc_penetration
+        ac_direct = zone_dc - p_dc
+        if ac_direct < -1e-8 or ac_direct > p_ac + 1e-8:
+            raise ValueError(f"片区 {zone.zone_id} 汇总负荷与地块直流负荷不守恒")
         if p_dc < rules.min_subnet_mw or p_ac < rules.min_ac_mw:
             continue
         a_dc_raw = fsum(eligible[key].area_m2 for key in final) / 1e6
         a_dc = max(rules.min_area_km2, a_dc_raw)
-        a_ac = max(rules.min_area_km2, zone.area_km2 - a_dc)
-        dc_direct = fsum(dc[key] for key in final)
-        ac_direct = zone.peak_load_mw * zone.dc_penetration - dc_direct
-        if ac_direct < -1e-8 or ac_direct > p_ac + 1e-8 or dc_direct > p_dc + 1e-8:
-            raise ValueError(f"片区 {zone.zone_id} 汇总负荷与地块直流负荷不守恒")
+        lambda_ac = min(1, max(0, ac_direct / p_ac))
+        if not (isclose(p_ac + p_dc, zone.peak_load_mw, rel_tol=0, abs_tol=1e-8)
+                and isclose(p_dc + p_ac * lambda_ac, zone_dc, rel_tol=0, abs_tol=1e-8)):
+            raise ValueError(f"片区 {zone.zone_id} 的双母线分供功率不守恒")
         ac_zone = zone.model_copy(update={
-            "area_km2": a_ac, "peak_load_mw": p_ac, "dc_penetration": min(1, max(0, ac_direct / p_ac)),
+            "peak_load_mw": p_ac, "dc_penetration": lambda_ac,
         })
         dc_zone = zone.model_copy(update={
-            "area_km2": a_dc, "peak_load_mw": p_dc, "dc_penetration": min(1, dc_direct / p_dc),
+            "area_km2": a_dc, "peak_load_mw": p_dc, "dc_penetration": 1.0,
         })
         poles = {f"core-{i + 1}": unions[j] for i, j in enumerate(keep)}
         mst = minimum_spanning_edges(poles, projection)
         lead = None
-        if a_dc < rules.lead_area_fraction * zone.area_km2:
+        if a_dc_raw < rules.lead_area_fraction * zone.area_km2:
             nearest = min(poles, key=lambda key: (hub.distance(poles[key]), key))
             lead = distance_edge("hub", nearest, hub, poles[nearest], projection, "lead")
         yield ac_zone, dc_zone, dict(
             cutoff=cutoff, dc_parcel_ids=list(final),
             ac_parcel_ids=sorted(p.id for p in zone.parcels if p.id not in final),
             cluster_parcel_ids=[clusters[i] for i in keep],
-            a_dc_km2=a_dc, a_ac_km2=a_ac, p_dc_sub_mw=p_dc, p_ac_sub_mw=p_ac,
+            a_dc_km2=a_dc, a_ac_km2=zone.area_km2, p_dc_sub_mw=p_dc, p_ac_sub_mw=p_ac,
             lambda_dc_sub=dc_zone.dc_penetration, lambda_ac_sub=ac_zone.dc_penetration,
             hub_coordinates_m=(hub.x, hub.y), hub_coordinates_lonlat=projection.inverse(hub.x, hub.y),
             projection_origin_lonlat=projection.origin_lonlat, mst_edges=mst, lead_edge=lead,
@@ -186,71 +190,49 @@ def hybrid_networks(zone, request, kb, projection=None, *, geometry_candidates=N
         geometry_candidates = hybrid_geometry_candidates(zone, request, kb, projection)
     if not geometry_candidates:
         return []
-    ac_mv, ac_lv = kb.sequence("AC_110_10_04").layers
+    ac_backbones = [kb.sequence(key) for key in ("AC_110_10_04", "AC_110_20_04", "AC_35_10_04")]
     dc_mv, dc_lv = kb.sequence("DC_10_0375").layers
     vsc = kb.hybrid_vsc_defaults
     vsc_layer = VoltageLayerSpec.model_validate({
         **dc_mv.model_dump(), **vsc.model_dump(exclude={"life_years", "om_rate"}),
-        "layer_name": "10kV/±10kV 同址模块化 VSC 与直流中压馈线",
+        "layer_name": "110kV/±10kV 站内合建直降换流与直流中压馈线",
         "max_station_capacity_mva": max(vsc.allowed_unit_counts) * max(vsc.unit_capacities_mva),
     })
     rules = kb.hybrid_rules
     networks = []
     for ac_zone, dc_zone, geometry in geometry_candidates:
-        ac = ACLayerSolver(kb, request, ac_zone)
+        backbones = [(sequence.sequence_id, *solve_sequence_layers(ac_zone, sequence, kb, request))
+                     for sequence in ac_backbones]
         dc = DCLayerSolver(kb, request, dc_zone.model_copy(update={"laying_mode": "cable", "cable_ratio": 1}))
-        ac_low = ac.solve_layer(ac_lv, ac_zone.peak_load_mw)
         dc_low = dc.solve_layer(dc_lv, dc_zone.peak_load_mw)
-        p_ac_lv_up = ac_low.station_load_mw + ac_low.station_loss_mw
         p_dc_mv = dc_low.station_load_mw + dc_low.station_loss_mw
         trunk = solve_trunk(dc, dc_mv, p_dc_mv, geometry["l_mst_km"] + geometry["l_lead_km"])
-        modes = []
-        if dc_zone.peak_load_mw <= rules.m1a_max_mw:
-            modes.append(("M1-a", vsc_layer, 1))
-        if dc_zone.peak_load_mw >= rules.m1b_min_mw:
-            modes.append(("M1-b", dc_mv, None))
+        modes = [("shared_110kv", vsc_layer, 1)]
+        if dc_zone.peak_load_mw >= rules.dedicated_min_mw:
+            modes.append(("dedicated_110kv", dc_mv, None))
         for mode, layer, fixed_count in modes:
-            colocated = mode == "M1-a"
             dc_high = dc.solve_layer(
                 layer, p_dc_mv, extra_station_load_mw=trunk.peak_loss_mw, extra_feeders=trunk.circuits,
-                fixed_station_count=fixed_count, colocated_vsc=colocated,
+                fixed_station_count=fixed_count, colocated_vsc=mode == "shared_110kv",
             )
-            vsc_ac_input = dc_high.station_load_mw + dc_high.station_loss_mw
-            p_dc_10kv = vsc_ac_input if colocated else None
-            ac_high = ac.solve_layer(
-                ac_mv, p_ac_lv_up, extra_station_load_mw=p_dc_10kv or 0, concentrated_station_load=colocated,
-            )
-            p_ac_10kv = ac_high.feeder_load_mw + ac_high.feeder_loss_mw
+            p_dc_110kv = dc_high.station_load_mw + dc_high.station_loss_mw
             dc_investment = dc_low.equip_investment_wan + dc_high.equip_investment_wan + trunk.investment_wan
             mix = kb.mix_penalty_defaults
-            local_mix = (
-                mix.inventory_holding_rate * (mix.spare_ratio_dc * dc_investment + rules.local_tools_factor * mix.tool_base_dc_wan)
-                + mix.extra_om_rate_dc * dc_investment + rules.local_tools_factor * mix.mgmt_fixed_dc_wan_yr
-            )
-            detail = HybridSplitDetail(
-                **geometry, mode=mode, trunk=trunk, p_dc_mv_mw=p_dc_mv, p_vsc_out_mw=dc_high.station_load_mw,
-                p_ac_10kv=p_ac_10kv, p_dc_10kv=p_dc_10kv, p_station_total=ac_high.station_load_mw,
-                vsc_capacity_mva=dc_high.installed_capacity_mva, local_mix_wan_yr=local_mix,
-            )
-            trace = FormulaTraceItem(
-                step_name="110/10kV 主变承载负荷",
-                formula="P_ac_10kv + P_dc_10kv" if colocated else "P_ac_10kv",
-                substituted=f"{p_ac_10kv:.12g} + {p_dc_10kv:.12g}" if colocated else f"{p_ac_10kv:.12g}",
-                result_value=ac_high.station_load_mw, unit="MW",
-            )
-            upstream = ac_high.station_load_mw + ac_high.station_loss_mw
-            if not colocated:
-                upstream += vsc_ac_input
-            networks.append(HybridNetwork(detail, [ac_high, ac_low, dc_high, dc_low], [trace], upstream))
+            local_mix = (mix.inventory_holding_rate * mix.spare_ratio_dc + mix.extra_om_rate_dc) * dc_investment
+            for sequence_id, ac_layers, p_ac_110kv, ac_traces in backbones:
+                if mode == "shared_110kv" and sequence_id == "AC_35_10_04":
+                    # 110kV/±10kV 站内合建须依托片区内新建 110kV 变电站，不得搭车无 110kV 主站的 35kV 序列。
+                    continue
+                upstream = p_ac_110kv + p_dc_110kv
+                detail = HybridSplitDetail(
+                    **geometry, mode=mode, ac_backbone_sequence_id=sequence_id,
+                    trunk=trunk, p_dc_mv_mw=p_dc_mv, p_vsc_out_mw=dc_high.station_load_mw,
+                    p_ac_110kv=p_ac_110kv, p_dc_110kv=p_dc_110kv, p_110_total=upstream,
+                    vsc_capacity_mva=dc_high.installed_capacity_mva, local_mix_wan_yr=local_mix,
+                )
+                trace = FormulaTraceItem(
+                    step_name="110kV 受电功率守恒", formula="P_ac_110 + P_dc_110",
+                    substituted=f"{p_ac_110kv:.12g} + {p_dc_110kv:.12g}", result_value=upstream, unit="MW",
+                )
+                networks.append(HybridNetwork(detail, [*ac_layers, dc_high, dc_low], [trace, *ac_traces], upstream))
     return networks
-
-
-def pv_savings(zone, direct_dc_mw, kb, request) -> tuple[float, float]:
-    gamma = request.gamma_pv if zone.gamma_pv is None else zone.gamma_pv
-    defaults = kb.pv_dc_defaults
-    macro = kb.macro_defaults
-    t_max = request.t_max_hours or macro.t_max_hours_default
-    price = request.electricity_price_yuan_per_kwh or macro.electricity_price_yuan_per_kwh
-    efficiency_gain = defaults.eta_dc_dcdc - defaults.eta_pv_inverter * defaults.eta_ac_rectifier
-    local_power = gamma * direct_dc_mw
-    return energy_cost_wan(local_power * efficiency_gain, t_max, price), local_power * defaults.pv_inverter_cost_diff_wan_per_mw_yr

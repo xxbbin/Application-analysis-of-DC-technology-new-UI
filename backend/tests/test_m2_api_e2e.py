@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw
 from shapely.geometry import shape
 
 from backend.app import app
-from backend.core.schemas import PERSPECTIVES
+from backend.core.schemas import HYBRID, PERSPECTIVES
 from backend.export.docx_report import HEADINGS, TITLE
 from backend.export.excel_export import SHEET_NAMES
 from backend.ingest.geo_transform import pixel_transform
@@ -47,7 +47,7 @@ class M2APITests(unittest.TestCase):
         self.assertEqual(response.status_code, status, response.text[:1800])
         return response.json()
 
-    def assert_word(self, content, *, expect_m1=False):
+    def assert_word(self, content, *, expect_hybrid=False):
         document = Document(BytesIO(content))
         paragraphs = [p.text for p in document.paragraphs]
         self.assertIn(TITLE, paragraphs)
@@ -60,8 +60,10 @@ class M2APITests(unittest.TestCase):
         self.assertIn("全社会综合", lines)
         self.assertIn("电网侧综合", lines)
         self.assertIn("电网侧纯财务", lines)
-        if expect_m1:
-            self.assertTrue(any("110/10kV 主变功率守恒" in line for line in lines))
+        if expect_hybrid:
+            self.assertTrue(any("110kV 受电功率守恒" in line and "合计受电" in line for line in lines))
+            self.assertTrue(any("两级变换" in line for line in lines))
+            self.assertTrue(any("整流装机 MVA" in line for line in lines))
         return document
 
     def assert_excel(self, content):
@@ -90,11 +92,21 @@ class M2APITests(unittest.TestCase):
                     self.assertAlmostEqual(fsum(pieces), ledgers[metric], delta=1e-8)
             for zone in horizon["zones"].values():
                 self.assertEqual(set(zone["decisions"]), set(PERSPECTIVES))
+            points = horizon["point_dc_recommendations"]
+            primary = result["perspective"]
+            self.assertEqual(points, sorted(points, key=lambda p: (
+                -p["costs_by_perspective"][primary]["saving_wan_yr"], p["zone_id"], p["parcel_id"])))
+            self.assertCountEqual(
+                [(p["zone_id"], p["parcel_id"]) for p in points],
+                [(zid, p["parcel_id"]) for zid, zone in horizon["zones"].items()
+                 for p in zone["point_dc_recommendations"]],
+            )
 
     def test_health_spec_cors_and_route_contract(self):
         response = self.client.get("/api/health", headers={"Origin": "http://localhost:5173"})
         data = self.body(response)
         self.assertTrue(data["ok"])
+        self.assertEqual(data["spec_version"], "1.2.0")
         self.assertEqual(data["spec_version"], self.spec["metadata"]["version"])
         self.assertEqual(response.headers["access-control-allow-origin"], "http://localhost:5173")
         self.assertEqual(len(self.spec["landuses"]), 63)
@@ -118,15 +130,30 @@ class M2APITests(unittest.TestCase):
         self.assertEqual(compact["decisions"][SOCIAL]["tier"], "T2")
         self.assertEqual(dispersed["decisions"][SOCIAL]["tier"], "T1")
         self.assertAlmostEqual(compact["zone"]["dc_penetration"], dispersed["zone"]["dc_penetration"])
-        split = compact["candidates"]["HYBRID_AC_DC"]["hybrid_split"]
-        self.assertEqual(split["mode"], "M1-a")
-        self.assertAlmostEqual(split["p_station_total"], split["p_ac_10kv"] + split["p_dc_10kv"])
+        split = compact["candidates"][HYBRID]["hybrid_split"]
+        self.assertEqual(split["mode"], "shared_110kv")
+        self.assertAlmostEqual(split["p_110_total"], split["p_ac_110kv"] + split["p_dc_110kv"], delta=1e-8)
+        self.assertTrue(any(r["code"] == "point_dc" and "主网维持交流" in r["message"]
+                            for r in dispersed["decisions"][SOCIAL]["reasons"]))
+        hybrid_network = next(plan for plan in result["far"]["unified_rankings"] if plan["sequence_id"] == HYBRID)
+        mix = self.spec["mix_penalty_defaults"]
+        dc_tool = mix["inventory_holding_rate"] * mix["tool_base_dc_wan"]
+        self.assertAlmostEqual(hybrid_network["mix_penalty"]["spare_wan_yr"], dc_tool)
+        self.assertAlmostEqual(hybrid_network["mix_penalty"]["om_wan_yr"], mix["mgmt_fixed_dc_wan_yr"])
         response = self.client.post("/api/export/geojson", json=request)
         geo = self.body(response)
         self.assertEqual(response.headers["content-type"], "application/geo+json")
         self.assertEqual(geo["type"], "FeatureCollection")
         kinds = Counter(f["properties"]["feature_kind"] for f in geo["features"])
         self.assertEqual((kinds["parcel"], kinds["zone"]), (10, 2))
+        recommended = [p for p in result["far"]["point_dc_recommendations"] if p["costs_by_perspective"][SOCIAL]["recommended"]]
+        far_points = [f for f in geo["features"] if f["properties"]["feature_kind"] == "point_dc"
+                      and f["properties"]["horizon"] == "far"]
+        self.assertEqual(len(far_points), len(recommended))
+        self.assertGreater(len(far_points), 0)
+        for feature, point in zip(far_points, recommended):
+            self.assertEqual(feature["geometry"], {"type": "Point", "coordinates": point["center_lonlat"]})
+            self.assertEqual(feature["properties"]["saving_wan_yr"], point["costs_by_perspective"][SOCIAL]["saving_wan_yr"])
         self.assertGreater(kinds["m1_mst_edge"], 0)
         self.assertGreater(kinds["inter_zone_link"], 0)
         for f in geo["features"]:
@@ -150,10 +177,12 @@ class M2APITests(unittest.TestCase):
         response = self.client.post("/api/export/excel", json=request)
         self.assertEqual(response.status_code, 200)
         workbook = self.assert_excel(response.content)
-        self.assertIn("M1-a", [c.value for c in workbook[SHEET_NAMES[2]]["D"]])
+        self.assertIn("站内合建直降换流", [c.value for c in workbook[SHEET_NAMES[2]]["D"]])
+        self.assertIn("110kV 合计受电 MW", [c.value for c in workbook[SHEET_NAMES[2]][2]])
+        self.assertIn("dispersed-B42", [c.value for c in workbook[SHEET_NAMES[4]]["C"]])
         response = self.client.post("/api/export/docx", json={"planning_request": request})
         self.assertEqual(response.status_code, 200)
-        self.assert_word(response.content, expect_m1=True)
+        self.assert_word(response.content, expect_hybrid=True)
 
     def test_platform_validation_area_coverage_overrides_and_file_upload(self):
         grid = {"type": "Polygon", "coordinates": [[[113, 22], [113.01, 22], [113.01, 22.01],
@@ -231,20 +260,68 @@ class M2APITests(unittest.TestCase):
         stats = analyzed["stats"]
         self.assertGreater(stats["parcel_count"], 500)
         self.assertTrue(20 <= stats["supply_area_km2"] <= 35)
-        self.assertGreater(stats["grid_count"], 1)
+        self.assertEqual(stats["grid_count"], 16)
         self.assertTrue(any(f["properties"]["land_code"] == "E1" for f in analyzed["parcels"]["features"]))
         request = analyzed["planning_request"]
         tick = perf_counter()
         evaluated = self.body(self.client.post("/api/evaluate", json=request))
         evaluate_elapsed = perf_counter() - tick
         self.assert_result(evaluated)
+        summaries = {}
         for period in ("near", "far"):
             horizon = evaluated[period]
+            self.assertEqual(len(horizon["zones"]), 16)
             rows = [*horizon["unassigned_parcels"], *(p for z in horizon["zones"].values() for p in z["zone"]["parcels"])]
             water = [p for p in rows if p["code"] == "E1"]
             self.assertTrue(water)
             self.assertTrue(all(p["total_load_mw"] == p["dc_load_mw"] == 0 for p in water))
             self.assertTrue(20 <= horizon["total_area_km2"] <= 35)
+            points = horizon["point_dc_recommendations"]
+            recommended = [p for p in points if p["costs_by_perspective"][SOCIAL]["recommended"]]
+            self.assertTrue(recommended)
+            self.assertTrue(all(p["center_lonlat"] and p["code"] not in ("G1", "G3", "ROAD") for p in points))
+            counts = {perspective: dict(Counter(z["decisions"][perspective]["tier"]
+                                                for z in horizon["zones"].values())) for perspective in PERSPECTIVES}
+            summaries[period] = {
+                "zone_tiers": counts,
+                "point_candidates": len(points),
+                "point_recommended": {p: sum(point["costs_by_perspective"][p]["recommended"] for point in points)
+                                      for p in PERSPECTIVES},
+                "point_recommended_unique_parcels": len({p["parcel_id"] for p in recommended}),
+                "point_saving_wan_yr": round(fsum(p["costs_by_perspective"][SOCIAL]["saving_wan_yr"] for p in recommended), 2),
+                "point_zone_count": len({p["zone_id"] for p in recommended}),
+            }
+        self.assertEqual(summaries["near"]["zone_tiers"][SOCIAL], {"T0": 16})
+        far_zones = evaluated["far"]["zones"].values()
+        feasible_hybrids = [z for z in far_zones if z["candidates"][HYBRID]["feasible"]]
+        self.assertGreater(len(feasible_hybrids), 8)
+        cheaper_than_dc = [
+            z for z in feasible_hybrids if z["candidates"][HYBRID]["costs"][SOCIAL] <
+            min(c["costs"][SOCIAL] for c in z["candidates"].values() if c["system_type"] == "DC" and c["feasible"])
+        ]
+        self.assertEqual(len(cheaper_than_dc), len(feasible_hybrids))
+        self.assertFalse(any(
+            z["candidates"][HYBRID]["hybrid_split"]["mode"] == "shared_110kv"
+            and z["candidates"][HYBRID]["hybrid_split"]["ac_backbone_sequence_id"] == "AC_35_10_04"
+            for z in feasible_hybrids
+        ))
+        gray_hybrids = [z for z in feasible_hybrids if z["decisions"][SOCIAL]["is_gray_zone"]]
+        self.assertGreaterEqual(len(gray_hybrids), 3)
+        self.assertTrue(any(z["decisions"][SOCIAL]["tier"] == "T1"
+                            and any(r["code"] == "point_dc" for r in z["decisions"][SOCIAL]["reasons"])
+                            for z in far_zones))
+        # 验证 2030–2035 预期降本与光储自消纳情景下，高密核心 110kV 片区自然跨越临界点转为 T2 真合建混联
+        future_req = {**request, "dc_converter_cost_scale": 0.85, "gamma_pv": 0.15, "include_breakeven": False}
+        future_eval = self.body(self.client.post("/api/evaluate", json=future_req))
+        future_t2 = [
+            z for z in future_eval["far"]["zones"].values()
+            if z["decisions"][SOCIAL]["tier"] == "T2"
+            and z["candidates"][HYBRID]["hybrid_split"]["ac_backbone_sequence_id"] in ("AC_110_10_04", "AC_110_20_04")
+        ]
+        self.assertTrue(any(z["zone"]["peak_load_mw"] / z["zone"]["area_km2"] > 10 for z in future_t2))
+        summaries["far"].update(feasible_hybrids=len(feasible_hybrids), cheaper_than_dc=len(cheaper_than_dc),
+                                gray_zone_ids=[z["zone"]["zone_id"] for z in gray_hybrids],
+                                future_t2_zone_ids=[z["zone"]["zone_id"] for z in future_t2])
         self.assertGreater(evaluated["far"]["dc_penetration"], evaluated["near"]["dc_penetration"])
         tick = perf_counter()
         xlsx = self.client.post("/api/export/excel", json=request)
@@ -253,7 +330,7 @@ class M2APITests(unittest.TestCase):
         self.assertGreater(workbook[SHEET_NAMES[3]].max_row, 500)
         docx = self.client.post("/api/export/docx", json=request)
         self.assertEqual(docx.status_code, 200)
-        self.assert_word(docx.content)
+        self.assert_word(docx.content, expect_hybrid=True)
         print("Hengqin E2E " + json.dumps({
             "parcels": stats["parcel_count"], "grid_count": stats["grid_count"],
             "supply_area_km2": stats["supply_area_km2"], "legend_classified": metadata["legend_stats"]["classified"],
@@ -262,7 +339,8 @@ class M2APITests(unittest.TestCase):
             "end_to_end_s": round(perf_counter() - start, 2),
             **{period: {"penetration": evaluated[period]["dc_penetration"],
                         "area_km2": evaluated[period]["total_area_km2"], "load_mw": evaluated[period]["total_load_mw"],
-                        "tiers": {p: d["tier"] for p, d in evaluated[period]["decisions"].items()}}
+                        "network_tiers": {p: d["tier"] for p, d in evaluated[period]["decisions"].items()},
+                        **summaries[period]}
                for period in ("near", "far")},
         }), flush=True)
 

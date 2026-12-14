@@ -2,10 +2,11 @@
 
 from math import fsum
 
-from .finance import capital_recovery_factor
-from .hybrid_solver import hybrid_geometry_candidates, hybrid_networks, pv_savings
+from .finance import capital_recovery_factor, pv_savings
+from .hybrid_solver import hybrid_geometry_candidates, hybrid_networks
 from .judge import best_candidate, judge_zone
-from .layer_solvers import create_layer_solver
+from .layer_solvers import solve_sequence_layers
+from .point_dc import evaluate_point_dc_recommendations
 from .schemas import (
     AnnualCostComponents, FormulaTraceItem, HYBRID, PERSPECTIVES, PlanningRequest,
     SingleZoneResult, TriplePerspectiveCost, ZoneSequenceResult,
@@ -51,9 +52,11 @@ def _result(zone, sequence_id, name, system, dominant, layers, upstream, kb, req
         interface = compute_terminal_interface_cost(zone.peak_load_mw, zone.dc_penetration, system, kb)
         dc_direct = zone.peak_load_mw * zone.dc_penetration if system == "DC" else 0
     pv_loss, pv_inv = pv_savings(zone, dc_direct, kb, request)
-    retrofit = compute_existing_retrofit_cost(
-        zone, sequence_id, kb, kb.discount(request), dc_load_mw=split.p_dc_sub_mw if split else None,
-    )
+    r = kb.discount(request)
+    retrofit = compute_existing_retrofit_cost(zone, sequence_id, kb, r, dc_load_mw=split.p_dc_sub_mw if split else None)
+    if split:
+        ac_zone = zone.model_copy(update={"peak_load_mw": split.p_ac_sub_mw})
+        retrofit += compute_existing_retrofit_cost(ac_zone, split.ac_backbone_sequence_id, kb, r)
     trunk = split.trunk if split else None
     costs = AnnualCostComponents(
         station_wan_yr=fsum(layer.sub_capex_wan_yr for layer in layers),
@@ -88,27 +91,15 @@ def _result(zone, sequence_id, name, system, dominant, layers, upstream, kb, req
 
 
 def evaluate_single_zone_sequence(zone, sequence, kb, request):
-    layers = []
-    traces = []
-    power = zone.peak_load_mw
-    if power:
-        for layer in sorted(sequence.layers, key=lambda item: item.layer_index, reverse=True):
-            solver = create_layer_solver(layer.system_type, kb, request, zone)
-            result = solver.solve_layer(layer, power)
-            layers.append(result)
-            power = result.station_load_mw + result.station_loss_mw
-            traces.append(FormulaTraceItem(
-                step_name=f"L{layer.layer_index} 逆序功率级联", formula="P_station + ΔP_station",
-                substituted=f"{result.station_load_mw:.9g} + {result.station_loss_mw:.9g}",
-                result_value=power, unit="MW",
-            ))
+    layers, power, traces = solve_sequence_layers(zone, sequence, kb, request)
     return _result(zone, sequence.sequence_id, sequence.name, sequence.system_type,
-                   sequence.dominant_standard, layers[::-1], power, kb, request, traces=traces)
+                   sequence.dominant_standard, layers, power, kb, request, traces=traces)
 
 
 def _hybrid_results(zone, request, kb, projection, geometry_candidates):
     return [
-        _result(zone, HYBRID, "中压交直流混联分供", "HYBRID", "AC_10kV", item.layers,
+        _result(zone, HYBRID, "中压交直流混联分供", "HYBRID",
+                kb.sequence(item.detail.ac_backbone_sequence_id).dominant_standard, item.layers,
                 item.upstream_load_mw, kb, request, item.detail, item.traces)
         for item in hybrid_networks(zone, request, kb, projection, geometry_candidates=geometry_candidates)
     ]
@@ -192,11 +183,13 @@ def evaluate_single_zone(zone, request=None, kb=None, projection=None):
     if request.candidate_sequence_ids is None or HYBRID in request.candidate_sequence_ids:
         geometry_candidates = hybrid_geometry_candidates(zone, request, kb, projection)
     alternatives = evaluate_candidates(zone, request, kb, projection, geometry_candidates=geometry_candidates)
-    decisions = {p: judge_zone(zone, results, p, kb) for p, results in alternatives.items()}
+    points = evaluate_point_dc_recommendations(zone, request, kb, projection)
+    decisions = {p: judge_zone(zone, results, p, kb, points) for p, results in alternatives.items()}
     scales = (breakeven_dc_cost_scale(zone, request, kb, projection, alternatives,
                                      geometry_candidates=geometry_candidates)
               if request.include_breakeven else {})
     return SingleZoneResult(
         zone=zone, perspective=request.perspective, candidates=alternatives[request.perspective],
         candidates_by_perspective=alternatives, decisions=decisions, breakeven_dc_cost_scale=scales,
+        point_dc_recommendations=points,
     )

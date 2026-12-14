@@ -1,4 +1,4 @@
-"""四张工作表的双水平年工程台账。"""
+"""五张工作表的双水平年工程台账。"""
 from collections import defaultdict
 from io import BytesIO
 
@@ -8,9 +8,9 @@ from openpyxl.utils import get_column_letter
 
 from backend.core.schemas import HYBRID, LOAD_ITEMS, PERSPECTIVES, EvaluationResult, PlanningRequest
 from backend.core.spec_loader import default_spec
-from .geojson_export import HORIZONS, HORIZON_NAMES, PERSPECTIVE_NAMES, parcel_allocations, selected_zone
+from .geojson_export import HYBRID_MODE_NAMES, HORIZONS, HORIZON_NAMES, PERSPECTIVE_NAMES, parcel_allocations, selected_zone
 
-SHEET_NAMES = ("参数与口径说明", "双水平年网格研判汇总", "M1混联极核拆解", "地块白盒明细")
+SHEET_NAMES = ("参数与口径说明", "双水平年网格研判汇总", "混联分供与功率守恒", "地块白盒明细", "点状直流直供推荐")
 SOURCE_NAMES = {"manual": "人工总负荷", "platform_load": "平台总负荷", "platform_density": "平台负荷密度",
                 "catalog_density": "目录负荷密度", "excluded": "不计入负荷", "zone_mean": "片区负荷密度占位"}
 LEDGER_NOTES = {
@@ -24,6 +24,7 @@ TEAL = "106963"
 LIGHT = "EAF1F5"
 NUMBER = "#,##0.000;[Red](#,##0.000);0.000"
 PERCENT = "0.00%;[Red](0.00%);0.00%"
+COORDINATE = "0.000000"
 
 
 def _sheet(book, name, headers, rows, *, freeze="C3"):
@@ -55,7 +56,10 @@ def _sheet(book, name, headers, rows, *, freeze="C3"):
                 multiline |= wrap
             elif isinstance(cell.value, float):
                 header = headers[cell.column - 1]
-                cell.number_format = PERCENT if header.endswith("（%）") else NUMBER
+                if header in ("中心经度", "中心纬度"):
+                    cell.number_format = COORDINATE
+                else:
+                    cell.number_format = PERCENT if header.endswith("（%）") else NUMBER
         if multiline:
             sheet.row_dimensions[index].height = 38
     for index, title in enumerate(headers, 1):
@@ -96,7 +100,7 @@ def _params(result, request):
         ("平价反算", "开启" if request.include_breakeven else "关闭", "按网格和口径分别计算"),
         ("30% 经验门槛", f"{rules.experience_threshold:.0%}",
          f"灰区为直流年费节余率在 ±{rules.gray_zone_fraction:.0%} 以内，经验线冲突由模型输出归因"),
-        ("M1 入核口径", PERSPECTIVE_NAMES[result.perspective], "入核标志来自本口径下最优可行 M1 候选"),
+        ("混联入核口径", PERSPECTIVE_NAMES[result.perspective], "入核标志来自本口径下最优可行混联候选"),
         ("地块负荷口径", "地块分摊后、同时率之前", "网格总负荷应用同时率；未覆盖部分在白盒明细中单列"),
     ]
 
@@ -121,14 +125,14 @@ def _zone_rows(result, request):
                 row.extend((d.tier, d.is_gray_zone, d.best_sequence_id,
                             getattr(winner.costs, perspective) if winner and winner.costs else None,
                             parity, 1 - parity if parity is not None else None,
-                            "；".join(reason.message for reason in d.reasons) if d.industry_threshold_conflict else "无"))
+                            "；".join(reason.message for reason in d.reasons) or "无"))
         yield row
 
 
 ZONE_FIELDS = (
     "面积 km²", "峰荷 MW", "密度 MW/km²", "直流渗透率（%）", "同时率", "光储 γ_pv（%）",
     *(f"{PERSPECTIVE_NAMES[p]} {field}" for p in PERSPECTIVES for field in
-      ("档位", "灰区", "最优序列", "最优年费 万元", "平价系数", "基准降幅（%）", "30%冲突归因")),
+      ("档位", "灰区", "最优序列", "最优年费 万元", "平价系数", "基准降幅（%）", "研判说明")),
 )
 
 
@@ -143,10 +147,12 @@ def _hybrid_rows(result):
             if not split:
                 yield (HORIZON_NAMES[period], z.zone.zone_id, "；".join(candidate.failed_reasons))
                 continue
-            yield (HORIZON_NAMES[period], z.zone.zone_id, "可行", split.mode, "、".join(split.dc_parcel_ids),
-                   split.a_dc_km2, split.p_dc_sub_mw, split.lambda_dc_sub, split.p_dc_mv_mw, split.p_vsc_out_mw,
+            yield (HORIZON_NAMES[period], z.zone.zone_id, "可行" if candidate.feasible else "；".join(candidate.failed_reasons),
+                   HYBRID_MODE_NAMES[split.mode], split.ac_backbone_sequence_id, "、".join(split.dc_parcel_ids),
+                   split.a_dc_km2, split.a_ac_km2, split.p_dc_sub_mw, split.p_ac_sub_mw,
+                   split.lambda_dc_sub, split.lambda_ac_sub, split.p_dc_mv_mw, split.p_vsc_out_mw,
                    split.l_mst_km, split.l_lead_km, split.trunk.section_mm2, split.trunk.circuits,
-                   split.p_ac_10kv, split.p_dc_10kv, split.p_station_total, split.vsc_capacity_mva)
+                   split.p_ac_110kv, split.p_dc_110kv, split.p_110_total, split.vsc_capacity_mva)
 
 
 def _parcel_rows(result):
@@ -172,7 +178,25 @@ def _parcel_rows(result):
 
 PARCEL_FIELDS = ("总负荷 MW", "直流负荷 MW", "直流渗透率（%）", "负荷来源",
                  *(f"{item} 负荷 MW" for item in LOAD_ITEMS), "五分项构成 EV/IT/AC/LT/OT",
-                 "供冷移出 MW", "供冷接收 MW", "待落实供冷 MW", "入 M1 直流极核")
+                 "供冷移出 MW", "供冷接收 MW", "待落实供冷 MW", "入混联直流极核")
+
+
+def _point_dc_rows(result):
+    for period in HORIZONS:
+        points = getattr(result, period).point_dc_recommendations
+        if not points:
+            yield (HORIZON_NAMES[period], "无满足准入门槛的地块")
+        for point in points:
+            ac, dc = point.ac_equipment, point.point_dc_equipment
+            row = [HORIZON_NAMES[period], point.zone_id, point.parcel_id, point.code, point.name, point.area_m2,
+                   point.total_load_mw, point.dc_load_mw, point.dc_penetration, *(point.center_lonlat or (None, None)),
+                   f"{ac.unit_group_count} 组 × {ac.units_per_group} 台 × {ac.unit_capacity_mva:g} MVA",
+                   f"{dc.unit_group_count} 组 × {dc.units_per_group} 台 × {dc.unit_capacity_mva:g} MVA", point.reason]
+            for perspective in PERSPECTIVES:
+                cost = point.costs_by_perspective[perspective]
+                row.extend((cost.ac_cost_wan_yr, cost.point_dc_cost_wan_yr, cost.saving_wan_yr,
+                            cost.saving_pct / 100, "是" if cost.recommended else "否", cost.breakeven_dc_cost_scale))
+            yield row
 
 
 def _paired(fields):
@@ -187,13 +211,21 @@ def export_excel(result: EvaluationResult, request: PlanningRequest) -> bytes:
     params.column_dimensions["C"].width = 78
     _sheet(workbook, SHEET_NAMES[1], ("网格 ID", "规划片区", *_paired(ZONE_FIELDS)), _zone_rows(result, request))
     _sheet(workbook, SHEET_NAMES[2],
-           ("水平年", "网格 ID", "可行性", "混联模式", "直流极核地块清单", "极核面积 km²", "极核负荷 MW",
-            "极核渗透率（%）", "直流低压层逆推 MW", "换流站直流出口 MW", "MST 干线 km", "接入专线 km",
-            "截面 mm²", "干线回路数", "交流折算至10kV MW", "直流折算至10kV MW",
-            "110kV交流主变承载 MW", "VSC 装机 MVA"), _hybrid_rows(result))
+           ("水平年", "网格 ID", "可行性", "混联模式", "交流底盘序列", "直流极核地块清单",
+            "极核面积 km²", "交流覆盖面积 km²", "纯直流分供 MW", "交流子网负荷 MW",
+            "直流子网直供比例（%）", "交流子网直流负荷占比（%）",
+            "直流低压层逆推 MW", "换流站直流出口 MW", "MST 干线 km", "接入专线 km",
+            "截面 mm²", "干线回路数", "110kV 交流侧受电 MW", "110kV 直流侧受电 MW",
+            "110kV 合计受电 MW", "换流器装机 MVA"), _hybrid_rows(result))
     _sheet(workbook, SHEET_NAMES[3],
            ("地块 ID", "网格 ID", "用地编码", "用地名称", "分摊面积 m²", "分摊比例（%）", *_paired(PARCEL_FIELDS)),
            _parcel_rows(result))
+    _sheet(workbook, SHEET_NAMES[4],
+           ("水平年", "网格 ID", "地块 ID", "用地编码", "地块名称", "面积 m²", "总负荷 MW", "直流负荷 MW",
+            "直流负荷占比（%）", "中心经度", "中心纬度", "交流配变配置", "直流整流配置", "点状直供研判说明",
+            *(f"{PERSPECTIVE_NAMES[p]} {field}" for p in PERSPECTIVES for field in
+              ("交流年费 万元", "直供年费 万元", "年节余 万元", "节余率（%）", "推荐", "平价换流系数"))),
+           _point_dc_rows(result))
     stream = BytesIO()
     workbook.save(stream)
     return stream.getvalue()

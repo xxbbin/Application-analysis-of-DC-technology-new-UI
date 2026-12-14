@@ -98,7 +98,7 @@ def spec():
     payload["sequence_catalog"] = [
         *payload["sequences"],
         {"sequence_id": HYBRID, "name": "中压交直流混联分供", "system_type": "HYBRID",
-         "modes": ["M1-a", "M1-b"], "requires_parcels": True},
+         "modes": ["shared_110kv", "dedicated_110kv"], "requires_parcels": True},
     ]
     payload["platform_demo"] = demo_platform_package()
     payload["plan_defaults"] = {"anchor": DEFAULT_ANCHOR, "opacity": Registration.model_fields["opacity"].default}

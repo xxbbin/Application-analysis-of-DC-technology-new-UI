@@ -102,6 +102,10 @@ def _mix_penalty(results, tie_results, zones, kb, request, perspective):
         layers = result.layers if result.system_type != "HYBRID" else [l for l in result.layers if l.system_type == "AC"]
         investments[standard] += fsum(l.equip_investment_wan for l in layers)
         systems[standard] = "AC" if result.system_type == "HYBRID" else result.system_type
+        if result.hybrid_split:
+            # 混联直流设备的比例备品及运维已计入片区，仅在全域登记该制式。
+            investments.setdefault("DC_10kV", 0.0)
+            systems["DC_10kV"] = "DC"
     dominant = max(investments, key=lambda key: (investments[key], key), default=None)
     minors = sorted(set(investments) - {dominant})
     spare, om, boundary, reliability = 0.0, 0.0, 0.0, 0.0
@@ -111,6 +115,11 @@ def _mix_penalty(results, tie_results, zones, kb, request, perspective):
         inventory = getattr(mp, f"tool_base_{suffix}_wan") + getattr(mp, f"spare_ratio_{suffix}") * investments[standard]
         spare += mp.inventory_holding_rate * inventory
         om += getattr(mp, f"mgmt_fixed_{suffix}_wan_yr") + getattr(mp, f"extra_om_rate_{suffix}") * investments[standard]
+        traces.append(FormulaTraceItem(
+            step_name=f"全域制式管理与工具费 {standard}", formula="C_management + r_inventory × C_tools",
+            substituted=standard, result_value=getattr(mp, f"mgmt_fixed_{suffix}_wan_yr")
+            + mp.inventory_holding_rate * getattr(mp, f"tool_base_{suffix}_wan"), unit="万元/年",
+        ))
     ac_rate = capital_recovery_factor(kb.discount(request), m.ac_substation_life_years) + m.ac_substation_om_rate
     dc_rate = capital_recovery_factor(kb.discount(request), m.dc_converter_life_years) + m.dc_converter_om_rate
     price = request.electricity_price_yuan_per_kwh or m.electricity_price_yuan_per_kwh
@@ -241,7 +250,7 @@ def evaluate_horizon(request, horizon, kb=None):
                    for result in zone_results.values()]
 
         def tie_sequence(result):
-            return "AC_110_10_04" if result.system_type == "HYBRID" else result.sequence_id
+            return result.hybrid_split.ac_backbone_sequence_id if result.hybrid_split else result.sequence_id
 
         def make_plan(seq_id, results):
             ids = {r.zone_id: tie_sequence(r) for r in results}
@@ -289,11 +298,16 @@ def evaluate_horizon(request, horizon, kb=None):
             getattr(dc.costs, perspective) if dc else None, kb, hybrid_mode=next(iter(modes)) if len(modes) == 1 else None,
             density=demand / area if area else None, mix_penalty=dc.mix_penalty.total_wan_yr if dc else 0,
         )
+    points = sorted(
+        (point for result in zone_results.values() for point in result.point_dc_recommendations),
+        key=lambda point: (-point.costs_by_perspective[request.perspective].saving_wan_yr, point.zone_id, point.parcel_id),
+    )
     return MultiZoneComparisonResult(
         horizon=horizon, perspective=request.perspective, zones=zone_results, links=links,
         unified_rankings=unified_by_p[request.perspective], unified_rankings_by_perspective=unified_by_p, best_unified=best_unified,
         best_partitioned=best_partitioned, recommended_mode=recommended, decisions=decisions,
         total_area_km2=area, total_load_mw=demand, dc_penetration=min(1, penetration), unassigned_parcels=unassigned,
+        point_dc_recommendations=points,
     )
 
 

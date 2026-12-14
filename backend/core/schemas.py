@@ -387,6 +387,23 @@ class LandUseSpec(BaseModel):
         return self
 
 
+class PointDCDefaults(BaseModel):
+    min_dc_load_mw: Positive
+    rigid_dc_codes: list[str]
+    rigid_min_dc_load_mw: Positive
+    rectifier_fixed_cost_wan: Nonnegative
+    rectifier_capacity_cost_wan_per_mva: Positive
+    k_rs: float = Field(gt=1)
+    unit_capacities_mva: list[Positive] = Field(min_length=1)
+    allowed_unit_counts: list[Annotated[int, Field(ge=1)]] = Field(min_length=1)
+    ac_allowed_unit_counts: list[Annotated[int, Field(ge=1)]] = Field(min_length=1)
+    conv_c0: Nonnegative
+    conv_c1: Nonnegative
+    conv_c2: Nonnegative
+    life_years: int = Field(ge=1)
+    om_rate: Nonnegative
+
+
 class HybridVscDefaults(BaseModel):
     upstream_voltage_kv: Positive
     calc_voltage_kv: Positive
@@ -414,9 +431,8 @@ class HybridRules(BaseModel):
     small_cluster_dc_mw: Positive
     lead_area_fraction: Fraction
     min_area_km2: Positive
-    m1a_max_mw: Positive
-    m1b_min_mw: Positive
-    local_tools_factor: Fraction
+    dedicated_min_mw: Positive
+    local_tools_factor: Literal[0.0]
     g1_barrier_area_m2: Positive
 
 
@@ -615,6 +631,7 @@ class KnowledgeBase(BaseModel):
     prototypes: dict[str, PrototypeSpec]
     mixed_groups: dict[str, list[str]]
     landuses: dict[str, LandUseSpec]
+    point_dc_defaults: PointDCDefaults
     hybrid_vsc_defaults: HybridVscDefaults
     hybrid_rules: HybridRules
     pv_dc_defaults: PVDCDefaults
@@ -772,8 +789,12 @@ class TrunkDetail(BaseModel):
     audits: list[ConstraintAuditItem] = Field(default_factory=list)
 
 
+HybridMode = Literal["shared_110kv", "dedicated_110kv"]
+
+
 class HybridSplitDetail(BaseModel):
-    mode: Literal["M1-a", "M1-b"]
+    mode: HybridMode
+    ac_backbone_sequence_id: str
     cutoff: Fraction
     dc_parcel_ids: list[str]
     ac_parcel_ids: list[str]
@@ -782,7 +803,7 @@ class HybridSplitDetail(BaseModel):
     a_ac_km2: Positive
     p_dc_sub_mw: Positive
     p_ac_sub_mw: Positive
-    lambda_dc_sub: Fraction
+    lambda_dc_sub: Literal[1.0]
     lambda_ac_sub: Fraction
     hub_coordinates_m: XY
     hub_coordinates_lonlat: XY
@@ -794,18 +815,16 @@ class HybridSplitDetail(BaseModel):
     trunk: TrunkDetail
     p_dc_mv_mw: Positive
     p_vsc_out_mw: Positive
-    p_ac_10kv: Positive
-    p_dc_10kv: Positive | None = None
-    p_station_total: Positive
+    p_ac_110kv: Positive
+    p_dc_110kv: Positive
+    p_110_total: Positive
     vsc_capacity_mva: Positive
     local_mix_wan_yr: Nonnegative
 
     @model_validator(mode="after")
     def station_conservation(self):
-        if self.mode == "M1-a" and (self.p_dc_10kv is None or not isclose(
-            self.p_station_total, self.p_ac_10kv + self.p_dc_10kv, abs_tol=1e-9
-        )):
-            raise ValueError("M1-a 主变 10kV 侧功率不守恒")
+        if not isclose(self.p_110_total, self.p_ac_110kv + self.p_dc_110kv, rel_tol=0, abs_tol=1e-8):
+            raise ValueError("混联 110kV 侧总受电功率不守恒")
         return self
 
 
@@ -834,11 +853,48 @@ class TierDecision(BaseModel):
     tier: Literal["T0", "T1", "T2", "T3"] | None
     perspective: Perspective
     best_sequence_id: str | None
-    hybrid_mode: Literal["M1-a", "M1-b"] | None = None
+    hybrid_mode: HybridMode | None = None
     is_gray_zone: bool
     dc_advantage_pct: float | None = None
     industry_threshold_conflict: bool = False
     reasons: list[DecisionReason] = Field(default_factory=list)
+
+
+class PointDCCostComparison(BaseModel):
+    ac_cost_wan_yr: Nonnegative
+    point_dc_cost_wan_yr: float
+    saving_wan_yr: float
+    saving_pct: float
+    recommended: bool
+    breakeven_dc_cost_scale: Nonnegative | None = None
+
+
+class PointDCEquipment(BaseModel):
+    unit_group_count: int = Field(ge=1)
+    units_per_group: int = Field(ge=1)
+    unit_capacity_mva: Positive
+
+    @computed_field
+    @property
+    def installed_capacity_mva(self) -> float:
+        return self.unit_group_count * self.units_per_group * self.unit_capacity_mva
+
+
+class PointDCRecommendation(BaseModel):
+    parcel_id: str
+    zone_id: str
+    code: str
+    name: str
+    area_m2: Nonnegative
+    total_load_mw: Positive
+    dc_load_mw: Positive
+    dc_penetration: Fraction
+    geometry: AreaGeometry | None = None
+    center_lonlat: XY | None = None
+    costs_by_perspective: dict[Perspective, PointDCCostComparison]
+    ac_equipment: PointDCEquipment
+    point_dc_equipment: PointDCEquipment
+    reason: str
 
 
 class SingleZoneResult(BaseModel):
@@ -848,6 +904,7 @@ class SingleZoneResult(BaseModel):
     candidates_by_perspective: dict[Perspective, dict[str, ZoneSequenceResult]]
     decisions: dict[Perspective, TierDecision]
     breakeven_dc_cost_scale: dict[Perspective, float | None] = Field(default_factory=dict)
+    point_dc_recommendations: list[PointDCRecommendation] = Field(default_factory=list)
 
 
 class MixPenaltyBreakdown(BaseModel):
@@ -889,6 +946,7 @@ class MultiZoneComparisonResult(BaseModel):
     total_load_mw: Nonnegative
     dc_penetration: Fraction
     unassigned_parcels: list[ParcelResult] = Field(default_factory=list)
+    point_dc_recommendations: list[PointDCRecommendation] = Field(default_factory=list)
 
 
 class EvaluationResult(BaseModel):
