@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
-import type { RegistrationMode, RegistrationPosition, RegistrationPreview } from '../spatial'
-import type { Overlay, PlanningRequest, PlanResult, Preview, Spec } from '../types'
+import type { MapViewport, RegistrationMode, RegistrationPreview } from '../spatial'
+import type { Basemap, ControlPoint, Overlay, PlanningRequest, PlanResult, Preview, Registration, Spec, XY } from '../types'
 import ManualEditor from './ManualEditor.vue'
 import PlanImport from './PlanImport.vue'
 import PlatformImport from './PlatformImport.vue'
 
-const props = defineProps<{ spec: Spec; initial?: PlanningRequest; busy: boolean; error: string; registrationMode: RegistrationMode }>()
+const props = defineProps<{ spec: Spec; initial?: PlanningRequest; busy: boolean; error: string; registrationMode: RegistrationMode
+  basemap: Basemap; getViewport: () => MapViewport | undefined }>()
 const emit = defineEmits<{
   close: []; demo: []; benchmark: []; platform: [Preview]; manual: [PlanningRequest]; plan: [PlanResult]
   overlay: [Overlay | null]; preview: [boolean]; fit: []
@@ -14,7 +15,12 @@ const emit = defineEmits<{
 }>()
 const dialog = ref<HTMLDialogElement>()
 const planImport = ref<InstanceType<typeof PlanImport>>()
-defineExpose({ applyRegistration: (position: RegistrationPosition) => planImport.value?.applyRegistration(position) })
+defineExpose({
+  applyRegistration: (position: Registration) => planImport.value?.applyRegistration(position),
+  pickControl: (geo: XY) => planImport.value?.pickControl(geo),
+  dragControl: (index: number, key: keyof ControlPoint, value: XY) => planImport.value?.dragControl(index, key, value),
+  stopPicking: () => planImport.value?.stopPicking(),
+})
 const tab = ref<'platform' | 'plan' | 'manual'>('platform')
 const docked = ref(false)
 const tabs = [
@@ -23,7 +29,7 @@ const tabs = [
 
 watch(dialog, element => element?.showModal(), { flush: 'post' })
 
-async function dock(value: boolean) {
+async function dock(value: boolean, fit = false) {
   if (!dialog.value) return
   dialog.value.close()
   docked.value = value
@@ -32,7 +38,7 @@ async function dock(value: boolean) {
   emit('preview', value)
   await nextTick()
   dialog.value?.querySelector<HTMLButtonElement>('.dock-toggle')?.focus()
-  if (value) emit('fit')
+  if (value && fit) emit('fit')
 }
 </script>
 
@@ -59,8 +65,9 @@ async function dock(value: boolean) {
       </div>
       <PlatformImport v-if="tab === 'platform'" @ready="emit('platform', $event)" />
       <PlanImport v-else-if="tab === 'plan'" ref="planImport" :spec="spec" :docked="docked" :registration-mode="registrationMode"
+        :basemap="basemap" :get-viewport="getViewport"
         @registration="emit('registration', $event)" @update:registration-mode="emit('update:registrationMode', $event)"
-        @dock="dock(true)" @overlay="emit('overlay', $event)" @fit="emit('fit')" @ready="emit('plan', $event)" />
+        @dock="dock(true, $event)" @overlay="emit('overlay', $event)" @fit="emit('fit')" @ready="emit('plan', $event)" />
       <ManualEditor v-else :benchmark="spec.benchmark" :support="spec.inter_zone_defaults.mutual_support_ratio"
         :initial="initial" @ready="emit('manual', $event)" />
     </fieldset>

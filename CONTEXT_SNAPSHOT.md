@@ -1,35 +1,32 @@
-# 区域交直流技术应用研判与电压等级序列规划工作台 — 上下文快照（V1.3 验收基线）
+# 区域交直流技术应用研判与电压等级序列规划工作台 — 上下文快照（V1.4 验收基线）
 
-> **验收时间**：2026-12-15  
-> **工作区路径**：`C:\Users\Administrator\.gemini\antigravity\scratch\dc-planning-workbench`  
-> **当前版本**：**V1.3 全量自动化验收 + 真实浏览器全流程验收通过（后端 32/32 + 前端 Vitest 37/37 + `vue-tsc` + 零公网 CDN 构建校验 + 横琴 16 片区真图缓存提速实测 + 真实浏览器端到端验收全通过）**  
-> **冻结仓库隔离确认**：`DC-permeability-thermal-map` 与 `voltage-tools` 零修改、零反向依赖。
-
----
-
-## 一、V1.3 新增升级（在 V1.2 基础上）
-
-1. **换流造价系数顶部吸顶联动滑块 + 后端非造价参数缓存提速 (`multi_zone.py` / `single_zone.py` / `app.py` / `AnalysisPanel.vue` / `SensitivityCharts.vue` / `charts.ts`)**：
-   - 后端新增线程安全有界 LRU 缓存（`_horizon_cache`，排除 `dc_converter_cost_scale` 与 `perspective`），在仅调节换流造价系数或切换口径时直接复用已裁剪地块、纯交流方案、混联几何拓扑与平价换流造价根，并供 `/api/sensitivity` 共享；横琴 16 片区真图双水平年评估从冷启动 **`23.99s`** 降至热重算 **`2.48s`**（近 10 倍提速），灵敏度接口热查询降至 `1.19s`，且数值与冷算保持 `< 1e-8` 严格一致；
-   - 前端在 `经济对比` 顶部合并原平价提示为紧凑 **`sticky` 吸顶滑块条**（`0.20× ~ 1.50×`，步长 `0.05×`，含 `重置` 按钮与实时降幅预览），与 `参数设置` 双向同步；拖动松手即刻刷新三口径卡片、全域方案排名、六维拆解、电网侧相图当前系数虚线标记（`当前 0.55×`，不遮挡色块点击）、一维曲线与地图结论。
-2. **极简静态初投资（`万元`）与年费用（`万元/年`）双列并排对照 (`schemas.py` / `single_zone.py` / `multi_zone.py` / `excel_export.py` / `AnalysisPanel.vue` / `presentation.ts`)**：
-   - 后端在 `ZoneSequenceResult` / `NetworkPlanResult` 补齐 `static_station_investment_wan`、`static_line_investment_wan`、`static_interzone_investment_wan` 三项静态初投资分项（严格守恒求和等于 `static_total_investment_wan`，误差 `< 1e-8`），同步写入 Excel 第 6 表 `全域经济比选总表`；
-   - 前端 `全域实施方案排名` 新增 `静态初投资(万)` 列，`六维年费用与静态初投资` 新增 `静态初投资(万元)` 列（站点/线路/联络与改造及底行合计填静态投资，非基建行填 `—`，光储子项留空），量纲分明、零文字冗余。
-3. **修复「片区推荐」卡片纵向压扁截断 Bug (`styles.css` / `v11-presentation.test.ts`)**：
-   - 将 `.zone-list` 由 `display: grid; max-height: 164px;` 改为 `display: flex; flex-direction: column; max-height: 280px; overflow-y: auto;`，并给 `.zone-card` 设置 `flex: 0 0 auto; min-height: auto;`，确保每张片区卡片完整展示全部 3 行（名称+档位 / 峰荷·直流占比·直供数 / 推荐序列名+灰区），并写入 CSS 回归守卫测试。
-4. **首次进入不自动加载内置算例 (`App.vue` / `v11-presentation.test.ts`)**：
-   - 页面启动仅拉取 `/api/spec`，直接进入干净的主工作台（左侧纯净底图，顶栏显示 `未加载项目`，右侧极简空态提供 `打开数据输入` 入口，不自动调用 `/api/evaluate`）；横琴演示与三片区基准算例仍保留在 `① 数据输入` 弹窗内供按需加载。
+> **验收时间**：2026-12-16  
+> **V1.4 独立工作区路径**：`C:\Users\Administrator\.gemini\antigravity\scratch\dc-planning-workbench-v1.4`（Git 分支 `v1.4`，与 `dc-planning-workbench` `main` V1.3 隔离）  
+> **当前版本**：**V1.4 全量自动化验收 + 真实浏览器端到端验收通过（后端 37/37 + 前端 Vitest 45/45 + `vue-tsc` + 零公网 CDN 构建校验 + PDF/JPG/道路骨架匹配/16 片区平滑外轮廓实测全通过）**  
+> **隔离确认**：`dc-planning-workbench`（V1.3 `main`）、`DC-permeability-thermal-map`、`voltage-tools` 零修改。
 
 ---
 
-## 二、V1.3 最终实测验收基线
+## 一、V1.4 核心升级（在 V1.3 基础上）
 
-- **后端全量测试**：`.\.venv\Scripts\python.exe -m unittest discover -s backend\tests -t . -v` → **32 / 32 通过**（83.03s）。
-  - 横琴真实 PDF 不含 35kV 预设远期：`AC_WITH_POINT_DC`（138 处）总年费 **`26,308.26 万元/年`**（年省 `2,265.74 万元/年`，排名第 1），静态初投资 **`206,157.98 万元`**（站点 `156,222.55` + 线路 `47,446.82` + 跨区联络 `2,488.61`，守恒误差 `< 1e-8`）。
-  - 横琴真图冷算 vs 滑块热算实测：冷算 `23.99s` → `scale=0.65` 热重算 `2.48s`（~10× 提速），热灵敏度 `1.19s`。
-- **前端全量校验**：`npm.cmd run typecheck`（0 错）+ `npm.cmd run test`（**37 / 37 通过**）+ `npm.cmd run build`（含 `check-dist.mjs` 零公网 CDN 校验）→ **全部通过**。
-- **真实浏览器全流程验收（`http://127.0.0.1:8531/`）**：
-  - 0 控制台报错、0 服务端错误；
-  - 首屏零自动 `/api/evaluate`、干净底图与右侧空态入口验证通过；
-  - 横琴演示与三片区基准所有 `.zone-card` 实测高度 `82.58px`、3 行全部完整无截断；
-  - `经济对比` 四列排名与三列年费/静态投资守恒对照验证通过；滑块拉至 `0.55×` 实测全域最优由 `交流主网 + 点状直供`（`7,699.5 万元/年` / `60,630.97 万元`）翻转为 `全域统一 · ±10kV/±375V`（`7,292.21 万元/年` / `43,194.17 万元`），`参数设置` 黄点与值同步、吸顶偏移 `0px`、电网侧相图 `当前 0.55×` 参考线不遮挡色块点击、`重置` 准确还原至 `1.00×`。
+1. **供电片区平滑外轮廓展示与分层视觉优化 (`whitebox_load.py` / `schemas.py` / `spatial.ts` / `MapWorkspace.vue`)**：
+   - **计算与显示严格分离**：片区原始精确 `geometry` 及面积/负荷分摊/MST 保持零改动；对多洞或高顶点密度的控规聚类片区新增仅用于渲染的平滑外包轮廓 `display_geometry`（米制形态学闭运算封堵内部次干道空洞 + 邻区边界轻裁 + 抽稀圆角），配合前端 `smoothZoneOutline` 与确定性 `zIndex` 图层堆叠；
+   - **`推荐方案图`**：片区呈柔和半透明填充（~19%）+ 圆润双层外框，下层保留极淡细线地块轮廓与清晰底图注记；
+   - **`直流负荷热力图`**：片区外轮廓置顶于热力图层之上（`zIndex: 4` > `heat: 3`）、**无填充**、白底光晕 + 深藏青外边框并隐藏内部地块杂线，16 片区格局一目了然。
+2. **点状直流负荷直供推荐栏目默认折叠 (`ConclusionPanel.vue` / `styles.css`)**：
+   - 改为默认收起的 `<details class="point-details">`，折叠态标题栏直接呈现 `点状直流直供推荐 · N 处 · 年省 XX 万元/年`，点击展开看清单；地图直接点推荐点照常弹出地块白盒详情。
+3. **栅格控规图纸（PDF / JPG / PNG）配准彻底重构 (`geo_transform.py` / `plan_parser.py` / `skeleton_match.py` / `app.py` / `PlanImport.vue` / `MapWorkspace.vue` / `spatial.ts`)**：
+   - 彻底取消 `图心经度 / 图心纬度 / 比例尺 m/px / 顺时针旋转 / 实际图幅宽 / 实际图幅高` 6 项手工输入与旧 `两点精准对齐`；无比例尺 JPG 上传后自动按当前视野落位并停靠进入配准态；
+   - **不论 PDF 还是 JPG/PNG**，均支持直接在地图上拖动平移、自由拉四角透视变形（按住 `Shift` 等比缩放）、拖动顶部手柄旋转与实时 12×12 网格变形渲染；
+   - 提供三种互斥配准方式，**选择哪种仅显示对应操作按钮**：
+     * **`4 控制点`**：8 自由度单应透视变换（`cv2.findHomography` + 前端 DLT 实时预览，纠拍屏/扫描梯形畸变，防共线与折叠反转，支持拖点微调并展示残差）；
+     * **`6 控制点`**：薄板样条 TPS 局部弹性纠偏（`SciPy RBFInterpolator(kernel="thin_plate_spline", degree=1)` + 前端牛顿迭代反算与实时网格变形，控制点精确钉死且平滑无飞边）；
+     * **`道路骨架匹配`**（`POST /api/ingest/plan/skeleton-match`）：人工粗拖大致落位后，后端提取控规与底图（优先天地图无注记矢量瓦片 `vec_w`，遵循天地图代理三铁律与 Key 脱敏；离线支持上传参考路网 GeoJSON）的「道路 + 水系岸线」双骨架，以截断欧氏距离变换 + 粗细寻优自动吸合，地图叠加青/橙双骨架与重合度评分并支持一键撤销。
+
+---
+
+## 二、V1.4 最终实测验收基线
+
+- **后端全量测试**：`.\.venv\Scripts\python.exe -m unittest discover -s backend\tests -t . -v` → **37 / 37 PASS**（含 5 项新增 V1.4 测试：4 点透视、6 点 TPS、离线道路骨架匹配、天地图 `vec` 瓦片脱敏 Mock、缺参考源 400 校验；横琴真实 PDF E2E 全部数值与 V1.3 零偏差）。
+- **前端全量校验**：`npm.cmd run typecheck`（0 错）+ `npm.cmd run test`（**45 / 45 PASS**）+ `npm.cmd run build`（`check-dist.mjs` 零公网 CDN 外链）。
+- **真实浏览器全流程验收（`http://127.0.0.1:8531/`）**：0 控制台报错、0 服务端报错；逐项验证空态首屏、横琴演示、`点状直流直供推荐` 默认折叠、无比例尺 JPG 自动落位与自由变换/旋转、4 控制点单应透视生效、6 控制点切态、参考路网 GeoJSON 骨架匹配与双骨架显隐/撤销、以及横琴真实 PDF 16 片区平滑外轮廓（推荐图与热力图均已实拍复验通过）。

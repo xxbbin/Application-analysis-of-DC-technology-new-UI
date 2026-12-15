@@ -30,7 +30,8 @@ from .ingest.geo_transform import DEFAULT_ANCHOR
 from .ingest.llm_vision import VisionConfig, VisionError, classify_legend, probe
 from .ingest.plan_parser import PlanOptions, Registration, analyze, plan_metadata, preflight
 from .ingest.platform_adapter import demo_platform_package, platform_preview, to_planning_request, validate_geometry
-from .ingest.tianditu_proxy import router as tianditu_router
+from .ingest.skeleton_match import MISSING_REFERENCE, match_plan_to_reference_skeleton
+from .ingest.tianditu_proxy import UpstreamError, router as tianditu_router
 
 DEFAULT_PORT = 8530
 MAX_UPLOAD_BYTES = 64 * 1024 * 1024
@@ -65,7 +66,7 @@ def _validation_details(errors):
     detail = []
     for error in errors:
         field = tuple(error["loc"])
-        message = "请求字段校验失败" if any(str(key).lower() in {"api_key", "tk", "llm"} for key in field) else error["msg"]
+        message = "请求字段校验失败" if any(str(key).lower() in {"api_key", "tk", "tianditu_tk", "llm"} for key in field) else error["msg"]
         detail.append({"loc": field, "msg": message, "type": error["type"]})
     return detail
 
@@ -154,6 +155,35 @@ async def plan_analyze(file: UploadFile = File(), options: str = Form("{}")):
     config = PlanOptions.model_validate_json(options)
     data, filename = await _upload(file)
     return await run_in_threadpool(lambda: analyze(_preflight(data, filename), config))
+
+
+class SkeletonMatchOptions(BaseModel):
+    initial_corners: list[XY] = Field(min_length=4, max_length=4)
+    tianditu_tk: str | None = Field(None, max_length=512, repr=False)
+    reference_geojson: dict | None = None
+
+
+@app.post("/api/ingest/plan/skeleton-match")
+async def plan_skeleton_match(file: UploadFile = File(), options: str = Form("{}")):
+    headers = {"Cache-Control": "no-store"}
+    try:
+        data, filename = await _upload(file)
+        config = SkeletonMatchOptions.model_validate_json(options)
+        if config.reference_geojson is None and not (config.tianditu_tk or "").strip():
+            return JSONResponse({"detail": MISSING_REFERENCE}, status_code=400, headers=headers)
+        result = await run_in_threadpool(
+            lambda: match_plan_to_reference_skeleton(_preflight(data, filename), config.initial_corners,
+                                                      reference_geojson=config.reference_geojson,
+                                                      tianditu_tk=config.tianditu_tk))
+        return JSONResponse(result, headers=headers)
+    except ValidationError as exc:
+        return JSONResponse({"detail": _validation_details(exc.errors())}, status_code=422, headers=headers)
+    except UpstreamError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status, headers=headers)
+    except HTTPException as exc:
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=headers)
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=422, headers=headers)
 
 
 @app.post("/api/ingest/plan/dxf")

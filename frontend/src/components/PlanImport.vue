@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api, stored, storeLocal, type AnalyzeMode } from '../api'
-import { num, planningText } from '../presentation'
-import { moveRegistration, previewOverlay, registrationPosition,
-  type RegistrationMode, type RegistrationPosition, type RegistrationPreview } from '../spatial'
-import type { Overlay, PlanResult, Preflight, Registration, Spec, Vision, XY } from '../types'
+import { num, pct, planningText } from '../presentation'
+import { overlayGeoToPixel, previewOverlay, transformRegistration,
+  type MapViewport, type RegistrationMethod, type RegistrationMode, type RegistrationPreview } from '../spatial'
+import type { Basemap, ControlPoint, Overlay, PlanResult, Preflight, Registration, SkeletonMatch, Spec, Vision, XY } from '../types'
 
-const props = defineProps<{ spec: Spec; docked: boolean; registrationMode: RegistrationMode }>()
+const props = defineProps<{ spec: Spec; docked: boolean; registrationMode: RegistrationMode
+  basemap: Pick<Basemap, 'mode' | 'tk'>; getViewport: () => MapViewport | undefined }>()
 const emit = defineEmits<{
-  overlay: [Overlay | null]; ready: [PlanResult]; dock: []; fit: []
+  overlay: [Overlay | null]; ready: [PlanResult]; dock: [fit: boolean]; fit: []
   registration: [RegistrationPreview | null]; 'update:registrationMode': [RegistrationMode]
 }>()
 const key = 'dc-planning.vision-key'
@@ -16,8 +17,17 @@ const file = ref<File>()
 const preview = ref<Preflight>()
 const registration = ref<Registration>({ opacity: props.spec.plan_defaults.opacity })
 const overrides = ref<Record<string, string>>({})
-const cornerText = ref('')
-let initialPosition: { inputs: Registration; corners: string } | undefined
+let initialPosition: Registration | undefined
+let controlBase: Registration | undefined
+const method = ref<RegistrationMethod>('control-4')
+const pairs = ref<ControlPoint[]>([])
+const pendingPixel = ref<XY>()
+const picking = ref(false)
+const pointLimit = computed(() => method.value === 'control-4' ? 4 : 6)
+const reference = ref<object>()
+const match = ref<SkeletonMatch>()
+const showSkeleton = ref(true)
+let beforeMatch: Registration | undefined
 const epsg = ref<number>()
 const manualColors = ref<{ color: string; code: string; tolerance: number }[]>([])
 const vision = ref<Vision>({ base_url: '', model: '', api_key: stored(key) })
@@ -32,62 +42,166 @@ const visionReady = computed(() => Object.values(vision.value).every(value => va
 const placeholderAnchor = computed(() => [String(anchor[0]), String(anchor[1])])
 watch(() => vision.value.api_key, value => { storageError.value = !storeLocal(key, value) })
 
-function userCorners() {
-  if (!cornerText.value.trim()) return undefined
-  const rows = cornerText.value.trim().split(/[\n;；]+/).map(line => line.trim().split(/[,，\s]+/).map(Number))
-  if (rows.length !== 4 || rows.some(row => row.length !== 2 || row.some(value => !Number.isFinite(value)) ||
-    Math.abs(row[0]) > 180 || Math.abs(row[1]) >= 90)) throw new Error('请逐行输入左上、右上、右下、左下四角经纬度。')
-  return rows as XY[]
-}
-
-function numericRegistration(): Registration {
-  const parsed = Object.fromEntries(Object.entries(registration.value).filter(([, value]) =>
-    typeof value === 'number' && Number.isFinite(value)))
-  return { ...parsed, opacity: registration.value.opacity, corners: userCorners() }
-}
-
 const overlay = computed(() => {
   if (!preview.value) return null
   if (isDxf.value) return preview.value.registration ? {
     src: 'data:image/png;base64,' + preview.value.preview_base64,
     corners: preview.value.registration.corners, opacity: registration.value.opacity,
   } : null
-  try { return previewOverlay(preview.value, numericRegistration(), anchor) }
+  try { return previewOverlay(preview.value, registration.value, anchor) }
   catch { return null }
 })
 watch(overlay, value => emit('overlay', value))
-const registrationPreview = computed(() => props.docked && overlay.value && preview.value && !isDxf.value && !busy.value
-  ? { plan: preview.value, current: numericRegistration() } : null)
-watch(registrationPreview, value => {
-  if (value && !initialPosition) initialPosition = { inputs: { ...registration.value }, corners: cornerText.value }
-  emit('registration', value)
-})
+const registrationPreview = computed<RegistrationPreview | null>(() => props.docked && overlay.value && !isDxf.value && !busy.value
+  ? { current: registration.value, pairs: method.value === 'skeleton' ? [] : pairs.value, pendingPixel: pendingPixel.value,
+      picking: picking.value, pointLimit: pointLimit.value,
+      skeleton: method.value === 'skeleton' && showSkeleton.value ? match.value : undefined } : null)
+watch(registrationPreview, value => emit('registration', value))
 onBeforeUnmount(() => { emit('overlay', null); emit('registration', null) })
 
-function applyRegistration(position: RegistrationPosition) {
-  cornerText.value = ''
-  registration.value = { ...position, opacity: registration.value.opacity }
-  error.value = ''
+function applyRegistration(position: Registration, fromControl = false) {
+  if (!preview.value) return false
+  try {
+    const next = { ...position, opacity: registration.value.opacity }
+    const mapped = previewOverlay(preview.value, next, anchor)
+    if (!mapped || !mapped.corners.every(([x, y]) => Math.abs(x) <= 180 && Math.abs(y) < 90)) {
+      throw new Error('配准后的比例尺或经纬度超出有效范围。')
+    }
+    registration.value = next
+    if (!fromControl) {
+      match.value = undefined
+      beforeMatch = undefined
+      if (position.control_points && position.control_points.length === pointLimit.value) pairs.value = position.control_points
+      else { pairs.value = []; controlBase = undefined }
+    }
+    error.value = ''
+    return true
+  } catch (e) {
+    error.value = (e as Error).message
+    return false
+  }
 }
+
 function resetPosition() {
   if (!initialPosition) return
-  emit('update:registrationMode', 'paper')
-  cornerText.value = initialPosition.corners
-  registration.value = { ...initialPosition.inputs, opacity: registration.value.opacity }
-  error.value = ''
+  stopPicking()
+  emit('update:registrationMode', 'free-transform')
+  applyRegistration(initialPosition)
   emit('fit')
 }
+
+function selectMethod(value: RegistrationMethod) {
+  if (method.value === value) return
+  stopPicking()
+  method.value = value
+  const active = registration.value.control_points
+  pairs.value = value !== 'skeleton' && active?.length === pointLimit.value ? active : []
+  error.value = ''
+}
+function stopPicking() {
+  picking.value = false
+  pendingPixel.value = undefined
+}
+function togglePicking() {
+  if (picking.value) stopPicking()
+  else {
+    if (!pairs.value.length) controlBase = registration.value
+    picking.value = true
+    error.value = ''
+  }
+}
+function setPairs(next: ControlPoint[]) {
+  if (next.length === pointLimit.value && !applyRegistration({
+    opacity: registration.value.opacity, transform_mode: method.value === 'control-6' ? 'tps' : 'homography', control_points: next,
+  }, true)) return false
+  if (next.length === pointLimit.value) {
+    match.value = undefined
+    beforeMatch = undefined
+  }
+  pairs.value = next
+  return true
+}
+function pickControl(geo: XY) {
+  if (!picking.value || !overlay.value || !preview.value) return
+  if (pendingPixel.value) {
+    if (setPairs([...pairs.value, { pixel: pendingPixel.value, geo }])) {
+      pendingPixel.value = undefined
+      if (pairs.value.length === pointLimit.value) stopPicking()
+    }
+    return
+  }
+  try {
+    const [x, y] = overlayGeoToPixel(overlay.value, geo)
+    const { width_px: width, height_px: height } = preview.value
+    if (!(x >= -1e-6 && x <= width + 1e-6 && y >= -1e-6 && y <= height + 1e-6)) {
+      throw new Error('请在控规图的虚线边界内选取地标。')
+    }
+    pendingPixel.value = [Math.min(width, Math.max(0, x)), Math.min(height, Math.max(0, y))]
+    error.value = ''
+  } catch (e) { error.value = (e as Error).message }
+}
+function dragControl(index: number, key: keyof ControlPoint, value: XY) {
+  setPairs(pairs.value.map((pair, i) => i === index ? { ...pair, [key]: value } : pair))
+}
+function changePoints(all: boolean) {
+  if (pendingPixel.value && !all) { pendingPixel.value = undefined; error.value = ''; return }
+  const wasApplied = pairs.value.length === pointLimit.value
+  pendingPixel.value = undefined
+  pairs.value = all ? [] : pairs.value.slice(0, -1)
+  if (wasApplied && overlay.value) {
+    applyRegistration(controlBase ?? { opacity: registration.value.opacity,
+      transform_mode: 'homography', corners: overlay.value.corners }, true)
+  }
+  error.value = ''
+}
+
+const tiandituKey = computed(() => props.basemap.tk.trim())
+const matchReady = computed(() => !!(reference.value || tiandituKey.value))
+async function readReference(event: Event) {
+  const input = event.target as HTMLInputElement
+  reference.value = undefined
+  error.value = ''
+  const selected = input.files?.[0]
+  if (!selected) return
+  try {
+    const geojson = JSON.parse(await selected.text())
+    if (!geojson || typeof geojson !== 'object' || !geojson.type) throw new Error()
+    reference.value = geojson
+  } catch {
+    error.value = '无法读取参考路网 GeoJSON，请核对文件格式。'
+    input.value = ''
+  }
+}
+async function matchSkeleton() {
+  if (!file.value || !overlay.value || !matchReady.value) return
+  const previous = registration.value
+  const corners = overlay.value.corners
+  busy.value = true
+  error.value = ''
+  try {
+    const result = await api.skeletonMatch(file.value, { initial_corners: corners,
+      ...(reference.value ? { reference_geojson: reference.value } : { tianditu_tk: tiandituKey.value }) })
+    if (applyRegistration({ ...result.registration, opacity: previous.opacity }, true)) {
+      beforeMatch = previous
+      match.value = result
+      showSkeleton.value = true
+      pairs.value = []
+      controlBase = undefined
+    }
+  } catch (e) { error.value = (e as Error).message }
+  finally { busy.value = false }
+}
+function undoMatch() {
+  if (beforeMatch) applyRegistration(beforeMatch)
+}
+
 function nudgeStep(fine = false) {
   if (fine) return 5
   const mpp = registration.value.m_per_pixel ?? preview.value?.scale.m_per_pixel ?? 5
   return Math.max(10, Math.round(mpp * 5))
 }
-function adjust(change: Parameters<typeof moveRegistration>[2]) {
-  if (!preview.value || !overlay.value) return
-  try {
-    const position = registrationPosition(preview.value, overlay.value)
-    applyRegistration(moveRegistration(preview.value, position, change))
-  } catch (e) { error.value = (e as Error).message }
+function adjust(change: Parameters<typeof transformRegistration>[2]) {
+  if (overlay.value) applyRegistration(transformRegistration(overlay.value, registration.value, change))
 }
 const adjustments = computed(() => {
   const step = nudgeStep()
@@ -110,14 +224,15 @@ function clickAdjust(item: (typeof adjustments.value)[number], event: MouseEvent
     adjust(item.change)
   }
 }
-const registrationModes = [
-  { id: 'paper', label: '拖放图纸' }, { id: 'map', label: '拖动底图' }, { id: 'two-point', label: '两点精准对齐' },
+const methods = [
+  { id: 'control-4', label: '4 控制点' }, { id: 'control-6', label: '6 控制点' }, { id: 'skeleton', label: '道路骨架匹配' },
 ] as const
-defineExpose({ applyRegistration })
+defineExpose({ applyRegistration, pickControl, dragControl, stopPicking })
 
 function dxfOptions() {
-  const { center_lon, center_lat } = numericRegistration()
-  return { anchor: [center_lon ?? anchor[0], center_lat ?? anchor[1]], epsg: Number(epsg.value) || undefined }
+  const { center_lon, center_lat } = registration.value
+  return { anchor: [Number.isFinite(center_lon) ? center_lon : anchor[0], Number.isFinite(center_lat) ? center_lat : anchor[1]],
+    epsg: Number(epsg.value) || undefined }
 }
 
 async function loadPreview() {
@@ -128,6 +243,18 @@ async function loadPreview() {
   try {
     preview.value = await api.preflight(file.value, isDxf.value ? dxfOptions() : undefined)
     overrides.value = {}
+    if (!isDxf.value) {
+      const viewport = props.getViewport()
+      const [center_lon, center_lat] = viewport?.center ?? anchor
+      const m_per_pixel = preview.value.scale.m_per_pixel ?? (viewport?.widthMetres ?? 6000) * .6 / preview.value.width_px
+      const position = { center_lon, center_lat, m_per_pixel, opacity: registration.value.opacity }
+      const placed = previewOverlay(preview.value, position, anchor)
+      if (!placed) throw new Error('无法将图纸放置在当前地图范围。')
+      initialPosition = { corners: placed.corners, opacity: position.opacity, transform_mode: 'affine' }
+      applyRegistration(initialPosition)
+      emit('update:registrationMode', 'free-transform')
+      if (!props.docked) emit('dock', false)
+    }
   } catch (e) { error.value = (e as Error).message }
   finally { busy.value = false }
 }
@@ -135,6 +262,12 @@ function selectFile(event: Event) {
   file.value = (event.target as HTMLInputElement).files?.[0]
   preview.value = undefined
   initialPosition = undefined
+  controlBase = undefined
+  beforeMatch = undefined
+  match.value = undefined
+  pairs.value = []
+  stopPicking()
+  registration.value = { opacity: registration.value.opacity }
   overrides.value = {}
   void loadPreview()
 }
@@ -147,7 +280,7 @@ async function analyze(useLlm: boolean) {
   try {
     const mode: AnalyzeMode = isDxf.value ? 'dxf' : useLlm ? 'analyze-llm' : 'analyze'
     const options = isDxf.value ? dxfOptions() : {
-      registration: numericRegistration(),
+      registration: registration.value,
       overrides: Object.fromEntries(Object.entries(overrides.value).filter(([, code]) => code)),
       color_rules: manualColors.value.map(rule => ({
         rgb: [1, 3, 5].map(index => Number.parseInt(rule.color.slice(index, index + 2), 16)),
@@ -179,37 +312,68 @@ const sources: Record<string, string> = {
   <section class="plan-panel">
     <form class="panel-content stack" @submit.prevent="analyze(false)">
       <div v-if="docked && overlay && !isDxf" class="registration-actions">
-        <div class="row-actions" role="group" aria-label="图纸配准模式">
-          <button v-for="mode in registrationModes" :key="mode.id" type="button" :aria-pressed="registrationMode === mode.id"
-            :disabled="busy" @click="emit('update:registrationMode', mode.id)">{{ mode.label }}</button>
+        <div class="row-actions" role="group" aria-label="地图操作">
+          <button type="button" :aria-pressed="registrationMode === 'free-transform'" :disabled="busy"
+            @click="stopPicking(); emit('update:registrationMode', 'free-transform')">自由拖放 / 旋转</button>
+          <button type="button" :aria-pressed="registrationMode === 'map'" :disabled="busy"
+            @click="stopPicking(); emit('update:registrationMode', 'map')">拖动底图</button>
           <button type="button" :disabled="busy" @click="resetPosition">重置位置</button>
+        </div>
+        <div class="registration-opacity">
+          <label>透明度 {{ num(registration.opacity * 100, 0) }}%
+            <input v-model.number="registration.opacity" type="range" min="0" max="1" step=".05" /></label>
+          <button type="button" @click="emit('fit')">定位图纸</button>
         </div>
         <div class="row-actions" role="group" aria-label="图纸位置微调">
           <button v-for="item in adjustments" :key="item.text" type="button" :aria-label="item.label"
-            :title="item.label" :disabled="busy || registrationMode === 'two-point'"
+            :title="item.label" :disabled="busy || picking"
             @click="clickAdjust(item, $event)">{{ item.text }}</button>
+        </div>
+        <div class="row-actions registration-methods" role="group" aria-label="图纸配准方法">
+          <button v-for="item in methods" :key="item.id" type="button" :aria-pressed="method === item.id"
+            :disabled="busy" @click="selectMethod(item.id)">{{ item.label }}</button>
+        </div>
+        <div v-if="method !== 'skeleton'" class="stack" :key="method">
+          <div class="row-actions">
+            <button v-if="pairs.length < pointLimit" type="button" :disabled="busy" :aria-pressed="picking"
+              @click="togglePicking">{{ picking ? '退出采点' : pairs.length ? '继续采点' : '开始采点' }} ({{ pairs.length }}/{{ pointLimit }})</button>
+            <button type="button" :disabled="busy || (!pairs.length && !pendingPixel)" @click="changePoints(false)">撤销上一点</button>
+            <button type="button" :disabled="busy || (!pairs.length && !pendingPixel)" @click="changePoints(true)">清空点位</button>
+          </div>
+          <p v-if="pairs.length === pointLimit && overlay.mapping" class="registration-status" role="status">
+            {{ method === 'control-4' ? '单应透视已生效 · 对照残差' : '薄板样条纠偏已生效 · 局部变形残差' }}
+            {{ num(overlay.mapping.rmseMetres, 1) }} m
+          </p>
+        </div>
+        <div v-else class="stack">
+          <p class="muted">先在地图上将图纸大致拖放到目标片区附近，再点击自动匹配。</p>
+          <span v-if="tiandituKey && !reference" class="count-chip">当前天地图矢量底图</span>
+          <p v-if="!matchReady" class="muted">请先在「底图定位」配置天地图密钥，或上传参考路网 GeoJSON。</p>
+          <label class="registration-reference">上传参考路网 GeoJSON
+            <input type="file" accept=".geojson,.json" :disabled="busy" @change="readReference" /></label>
+          <div class="row-actions">
+            <button type="button" :disabled="busy || !matchReady" @click="matchSkeleton">开始道路骨架匹配</button>
+          </div>
+          <template v-if="match">
+            <p class="registration-status" role="status">重合度 {{ pct(match.initial_overlap_score) }} → {{ pct(match.overlap_score) }}
+              <template v-if="match.mean_error_m != null"> · 平均偏差 {{ num(match.mean_error_m, 1) }} m</template></p>
+            <div class="row-actions">
+              <button type="button" :disabled="busy" :aria-pressed="showSkeleton" @click="showSkeleton = !showSkeleton">显隐双骨架</button>
+              <button type="button" :disabled="busy" @click="undoMatch">撤销匹配</button>
+            </div>
+          </template>
         </div>
       </div>
       <label>选择图纸<input type="file" accept=".pdf,.jpg,.jpeg,.png,.dxf" :disabled="busy" @change="selectFile" /></label>
       <datalist id="landuse-options"><option v-for="(land, code) in spec.landuses" :key="code" :value="code">{{ land.name }}</option></datalist>
-      <div v-if="file" class="form-grid">
-        <label>{{ isDxf ? 'CAD 锚点' : '图心' }}经度<input v-model.number="registration.center_lon" type="number" min="-180" max="180" step="any" :placeholder="placeholderAnchor[0]" /></label>
-        <label>{{ isDxf ? 'CAD 锚点' : '图心' }}纬度<input v-model.number="registration.center_lat" type="number" min="-89.9999" max="89.9999" step="any" :placeholder="placeholderAnchor[1]" /></label>
-        <template v-if="isDxf">
-          <label>坐标系 EPSG<input v-model.number="epsg" type="number" min="1" step="1" placeholder="自动 / 本地米制" /></label>
-          <button type="button" :disabled="busy" @click="loadPreview">重新预检</button>
-        </template>
-        <template v-else>
-          <label>比例尺 m/px<input v-model.number="registration.m_per_pixel" type="number" min=".000001" step="any" :placeholder="String(preview?.scale.m_per_pixel ?? '待确认')" /></label>
-          <label>顺时针旋转 °<input v-model.number="registration.rotation_deg" type="number" step="any" placeholder="0" /></label>
-          <label>实际图幅宽 m<input v-model.number="registration.width_m" type="number" min=".000001" step="any" placeholder="可选" /></label>
-          <label>实际图幅高 m<input v-model.number="registration.height_m" type="number" min=".000001" step="any" placeholder="可选" /></label>
-        </template>
+      <div v-if="isDxf" class="form-grid">
+        <label>CAD 锚点经度<input v-model.number="registration.center_lon" type="number" min="-180" max="180" step="any" :placeholder="placeholderAnchor[0]" /></label>
+        <label>CAD 锚点纬度<input v-model.number="registration.center_lat" type="number" min="-89.9999" max="89.9999" step="any" :placeholder="placeholderAnchor[1]" /></label>
+        <label>坐标系 EPSG<input v-model.number="epsg" type="number" min="1" step="1" placeholder="自动 / 本地米制" /></label>
+        <button type="button" :disabled="busy" @click="loadPreview">重新预检</button>
       </div>
       <details v-if="preview && !isDxf" class="inner-details">
-        <summary>四角控制点与手工颜色规则</summary>
-        <label>左上、右上、右下、左下（经度,纬度；每行一组）
-          <textarea v-model="cornerText" rows="4" placeholder="可选，须形成仿射平行四边形" /></label>
+        <summary>手工颜色规则</summary>
         <div v-for="(rule, index) in manualColors" :key="index" class="color-rule">
           <label>颜色<input v-model="rule.color" type="color" /></label>
           <label>用地编码<input v-model.trim="rule.code" list="landuse-options" required /></label>
@@ -219,10 +383,10 @@ const sources: Record<string, string> = {
         <button type="button" @click="manualColors.push({ color: '#aabbcc', code: '', tolerance: 10 })">添加颜色规则</button>
       </details>
       <div v-if="preview" class="stack">
-        <div class="inline-form">
-          <label>配准透明度 {{ num(registration.opacity * 100, 0) }}%
+        <div v-if="!docked || isDxf" class="inline-form">
+          <label v-if="isDxf">配准透明度 {{ num(registration.opacity * 100, 0) }}%
             <input v-model.number="registration.opacity" type="range" min="0" max="1" step=".05" /></label>
-          <button type="button" :disabled="!overlay" @click="docked ? emit('fit') : emit('dock')">
+          <button type="button" :disabled="!overlay" @click="docked ? emit('fit') : emit('dock', isDxf)">
             {{ docked ? '定位图纸' : '配准预览' }}
           </button>
         </div>
@@ -232,7 +396,7 @@ const sources: Record<string, string> = {
           · 图例 {{ preview.legend_stats.classified }} / {{ preview.legend_stats.total }} 已识别
           <span v-if="preview.coordinate_system"> · {{ preview.coordinate_system }}</span>
           <span v-else-if="sources[preview.scale.source]"> · {{ sources[preview.scale.source] }}</span></p>
-        <p v-if="preview.scale.needs_scale_confirm && !overlay" class="notice">请录入比例尺、实际图幅或四角控制点后再分析。</p>
+        <p v-if="!isDxf && preview.scale.needs_scale_confirm" class="notice">图纸未识别到比例尺，分析前请核对地图上的位置和大小。</p>
         <details v-if="preview.legend.length" class="inner-details">
           <summary>核对图例定类</summary>
           <div class="swatches">

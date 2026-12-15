@@ -1,6 +1,6 @@
 import polygonClipping from 'polygon-clipping'
 import Polygon from 'ol/geom/Polygon.js'
-import type { Area, Overlay, Parcel, Period, Preflight, Registration, XY } from './types'
+import type { Area, ControlPoint, Overlay, Parcel, Period, Preflight, RasterMapping, Registration, SkeletonMatch, XY } from './types'
 
 const { intersection, union } = polygonClipping
 type Multi = XY[][][]
@@ -26,6 +26,77 @@ function midpointOfRingExtent(ring: XY[]) {
     [Math.min(west, x), Math.min(south, y), Math.max(east, x), Math.max(north, y)],
   [Infinity, Infinity, -Infinity, -Infinity])
   return extent
+}
+
+const squaredDistance = (a: XY, b: XY) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2
+const interpolate = (a: XY, b: XY, t: number): XY => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+
+function simplifyLine(points: XY[], tolerance: number) {
+  const keep = new Set([0, points.length - 1])
+  const stack = [[0, points.length - 1]]
+  while (stack.length) {
+    const [first, last] = stack.pop()!
+    const a = points[first], b = points[last]
+    const length = squaredDistance(a, b)
+    let max = tolerance ** 2, split = first
+    for (let i = first + 1; i < last; i++) {
+      const p = points[i]
+      const t = length ? ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / length : 0
+      const distance = squaredDistance(p, interpolate(a, b, Math.max(0, Math.min(1, t))))
+      if (distance > max) { max = distance; split = i }
+    }
+    if (split !== first) {
+      keep.add(split)
+      stack.push([first, split], [split, last])
+    }
+  }
+  return points.filter((_, index) => keep.has(index))
+}
+
+function smoothOuterRing(outer: XY[]) {
+  const [west, south, east, north] = midpointOfRingExtent(outer)
+  const span = Math.max(east - west, north - south)
+  if (!(span > 0)) return []
+  const epsilon2 = Math.max(1e-12, span * 1e-9) ** 2
+  let points: XY[] = []
+  for (const p of outer) {
+    if (!points.length || squaredDistance(p, points.at(-1)!) > epsilon2) points.push([...p])
+  }
+  if (points.length > 1 && squaredDistance(points[0], points.at(-1)!) <= epsilon2) points.pop()
+  if (points.length < 3) return []
+  const closed = () => [...points, points[0]]
+  if (points.length <= 4) return closed()
+
+  const lengths = points.map((p, i) => Math.sqrt(squaredDistance(p, points[(i + 1) % points.length])))
+  const median = lengths.slice().sort((a, b) => a - b)[Math.floor(lengths.length / 2)]
+  const tolerance = Math.min(span * .015, median * .8)
+  const opposite = points.reduce((best, p, i) => squaredDistance(p, points[0]) > squaredDistance(points[best], points[0]) ? i : best, 0)
+  const simplified = [...simplifyLine(points.slice(0, opposite + 1), tolerance).slice(0, -1),
+    ...simplifyLine([...points.slice(opposite), points[0]], tolerance).slice(0, -1)]
+  if (simplified.length < 3) return closed()
+  points = simplified
+  if (points.length <= 4) return closed()
+
+  // Preserve established corners. Each cut is limited to a few raster steps even on a long edge.
+  for (let pass = 0; pass < 2; pass++) {
+    points = points.flatMap((p, i, ring) => {
+      const prev = ring[(i + ring.length - 1) % ring.length], next = ring[(i + 1) % ring.length]
+      const a = Math.sqrt(squaredDistance(p, prev)), b = Math.sqrt(squaredDistance(p, next))
+      if (Math.min(a, b) > 4 * median) return [p]
+      return [interpolate(p, prev, Math.min(.22, tolerance / a)), interpolate(p, next, Math.min(.22, tolerance / b))]
+    })
+  }
+  return closed()
+}
+
+export function smoothZoneOutline(area: Area): Area {
+  const parts = polygons(area).flatMap(([outer]) => {
+    if (!outer?.length) return []
+    const ring = smoothOuterRing(outer)
+    return ring.length >= 4 && ringArea(ring) > 0 ? [[ring]] : []
+  })
+  return area.type === 'Polygon' ? { type: 'Polygon', coordinates: parts[0] ?? [] }
+    : { type: 'MultiPolygon', coordinates: parts }
 }
 
 function insideRing([x, y]: XY, ring: XY[]) {
@@ -152,10 +223,21 @@ function validLonLat([lon, lat]: XY) {
 
 export function previewOverlay(plan: Preflight, registration: Registration, anchor: XY): Overlay | null {
   const src = 'data:image/png;base64,' + plan.preview_base64
-  if (registration.corners) return { src, corners: registration.corners, opacity: registration.opacity }
-  const mpp = registration.m_per_pixel ?? (registration.width_m == null && registration.height_m == null ? plan.scale.m_per_pixel : null)
   const w = plan.width_px
   const h = plan.height_px
+  const base = { src, opacity: registration.opacity, width: w, height: h }
+  const points = registration.control_points
+  if (points?.length) {
+    const solve = registration.transform_mode === 'tps' ? solveThinPlateSpline : solveHomography
+    const mapping = solve(points.map(point => point.pixel), points.map(point => point.geo), w, h)
+    return { ...base, corners: mapping.corners, mapping }
+  }
+  if (registration.corners) {
+    const mapping = registration.transform_mode === 'homography'
+      ? solveHomography(imageCorners(w, h), registration.corners, w, h) : undefined
+    return { ...base, corners: mapping?.corners ?? registration.corners, mapping }
+  }
+  const mpp = registration.m_per_pixel ?? (registration.width_m == null && registration.height_m == null ? plan.scale.m_per_pixel : null)
   const widthScale = registration.width_m != null ? registration.width_m / w : mpp
   const sy = registration.height_m != null ? registration.height_m / h : widthScale
   const sx = widthScale ?? sy
@@ -167,7 +249,7 @@ export function previewOverlay(plan: Preflight, registration: Registration, anch
   const angle = (registration.rotation_deg ?? 0) * radians
   const corners: XY[] = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]
   return {
-    src, opacity: registration.opacity,
+    ...base,
     corners: corners.map(([a, b]) => {
       const x = a * Number(sx)
       const y = b * Number(sy)
@@ -178,8 +260,13 @@ export function previewOverlay(plan: Preflight, registration: Registration, anch
 }
 
 export type RegistrationPosition = Required<Pick<Registration, 'center_lon' | 'center_lat' | 'm_per_pixel' | 'rotation_deg'>>
-export type RegistrationMode = 'paper' | 'map' | 'two-point'
-export type RegistrationPreview = { plan: Preflight; current: Registration }
+export type RegistrationMode = 'free-transform' | 'map'
+export type RegistrationMethod = 'control-4' | 'control-6' | 'skeleton'
+export type MapViewport = { center: XY; widthMetres: number }
+export type RegistrationPreview = {
+  current: Registration; pairs: ControlPoint[]; pendingPixel?: XY; picking: boolean; pointLimit: number
+  skeleton?: SkeletonMatch
+}
 
 function imageAxes(overlay: Overlay) {
   const { center, horizontal: [ux, uy], vertical: [vx, vy] } = overlayAxes(overlay.corners)
@@ -232,40 +319,178 @@ export function localOffset(center: XY, point: XY): XY {
   return [(point[0] - center[0]) * dx, (point[1] - center[1]) * dy]
 }
 
-export function solveTwoPointRegistration(plan: Preflight, current: Registration, anchor: XY,
-  imagePointA: XY, mapTargetA: XY, imagePointB: XY, mapTargetB: XY): RegistrationPosition {
-  const overlay = previewOverlay(plan, current, anchor)
-  if (!overlay) throw new Error('请先设置图纸比例尺或四角控制点。')
-  const [uA, vA] = overlayImageOffset(overlay, imagePointA)
-  const [uB, vB] = overlayImageOffset(overlay, imagePointB)
-  // Use image pixels measured from the center, with positive y pointing north.
-  const x = uA * plan.width_px
-  const y = -vA * plan.height_px
-  const u = (uB - uA) * plan.width_px
-  const v = (vA - vB) * plan.height_px
-  const distanceSquared = u * u + v * v
-  if (!(distanceSquared > 1)) throw new Error('两个图上地标需相距超过 1 像素，请选取更远的地标。')
-  if (![mapTargetA, mapTargetB].every(validLonLat)) throw new Error('底图地标的经纬度超出有效范围。')
+export const imageCorners = (width: number, height: number): XY[] => [[0, 0], [width, 0], [width, height], [0, height]]
 
-  // The target vector's metric length depends on the new center latitude.
-  // Recompute the similarity transform until its implied center is stable.
-  let latitude = (mapTargetA[1] + mapTargetB[1]) / 2
-  for (let i = 0; i < 32; i++) {
-    const [dx, dy] = metresPerDegree(latitude)
-    const east = (mapTargetB[0] - mapTargetA[0]) * dx
-    const north = (mapTargetB[1] - mapTargetA[1]) * dy
-    const a = (u * east + v * north) / distanceSquared
-    const b = (u * north - v * east) / distanceSquared
-    const center_lat = mapTargetA[1] - (b * x + a * y) / dy
-    if (Math.abs(center_lat - latitude) < 1e-12) {
-      if (!(Math.hypot(east, north) > 1)) throw new Error('两个底图地标需相距超过 1 米。')
-      return checkedPosition(plan, {
-        center_lon: mapTargetA[0] - (a * x - b * y) / dx, center_lat,
-        m_per_pixel: Math.hypot(a, b), rotation_deg: -Math.atan2(b, a) / radians,
-      })
+function centroid(points: XY[]): XY {
+  return [0, 1].map(axis => points.reduce((sum, point) => sum + point[axis], 0) / points.length) as XY
+}
+
+function linearSolve(matrix: number[][], values: number[][]) {
+  const system = matrix.map((row, i) => [...row, ...values[i]])
+  const n = matrix.length
+  for (let column = 0; column < n; column++) {
+    let pivot = column
+    for (let i = column + 1; i < n; i++) {
+      if (Math.abs(system[i][column]) > Math.abs(system[pivot][column])) pivot = i
     }
-    if (!(Math.abs(center_lat) < 90)) break
-    latitude = center_lat
+    ;[system[column], system[pivot]] = [system[pivot], system[column]]
+    const row = system[column]
+    const divisor = row[column]
+    if (!(Math.abs(divisor) > 1e-12)) throw new Error('控制点重合或共线，请选取分布更广的地标。')
+    for (let j = column; j < row.length; j++) row[j] /= divisor
+    for (let i = 0; i < n; i++) {
+      if (i === column) continue
+      const factor = system[i][column]
+      for (let j = column; j < row.length; j++) system[i][j] -= factor * row[j]
+    }
   }
-  throw new Error('无法求得有效的图心，请选取相距较远的图上地标并核对底图位置。')
+  return system.map(row => row.slice(n))
+}
+
+function hasCollinearTriple(points: XY[]) {
+  return points.some(([x, y], i) => points.slice(i + 1).some(([u, v], j) =>
+    points.slice(i + j + 2).some(([a, b]) =>
+      Math.abs((u - x) * (b - y) - (v - y) * (a - x)) <= 1e-10 * Math.hypot(u - x, v - y) * Math.hypot(a - x, b - y))))
+}
+
+function registrationFrame(srcPx: XY[], dstGeo: XY[], width: number, height: number, min: number) {
+  if (srcPx.length !== dstGeo.length || srcPx.length < min || (min === 4 && srcPx.length !== 4)) {
+    throw new Error(min === 4 ? '透视配准需要 4 组控制点。' : '薄板样条配准至少需要 6 组控制点。')
+  }
+  if (!(width > 0 && height > 0) || !srcPx.every(([x, y]) => x >= 0 && x <= width && y >= 0 && y <= height)) {
+    throw new Error('图上控制点须位于图纸范围内。')
+  }
+  if (!dstGeo.every(validLonLat)) throw new Error('实地控制点的经纬度超出有效范围。')
+  const unique = (points: XY[]) => new Set(points.map(point => point.join(','))).size === points.length
+  if (!unique(srcPx) || !unique(dstGeo)) throw new Error('控制点重合，请重新选点。')
+  const center = centroid(dstGeo)
+  const units = metresPerDegree(center[1])
+  const toGeo = ([x, y]: XY): XY => [center[0] + x / units[0], center[1] + y / units[1]]
+  const toMetric = ([x, y]: XY): XY => [(x - center[0]) * units[0], (y - center[1]) * units[1]]
+  const targets = dstGeo.map(toMetric)
+  const columns = srcPx.map(([x, y]) => [x / width, y / height, 1])
+  const transpose = [0, 1, 2].map(j => columns.map(row => row[j]))
+  const dot = (a: number[], b: number[]) => a.reduce((sum, value, i) => sum + value * b[i], 0)
+  const fit = linearSolve(transpose.map(col => transpose.map(other => dot(col, other))),
+    transpose.map(col => [dot(col, targets.map(p => p[0])), dot(col, targets.map(p => p[1]))]))
+  const residual = columns.reduce((sum, row, i) =>
+    sum + squaredDistance([dot(row, fit.map(p => p[0])), dot(row, fit.map(p => p[1]))], targets[i]), 0)
+  return { toGeo, toMetric, targets, rmseMetres: Math.sqrt(residual / srcPx.length) }
+}
+
+type MapCoordinate = (point: XY) => XY
+function jacobian(forward: MapCoordinate, [x, y]: XY) {
+  const delta = .01
+  const left = forward([x - delta, y]), right = forward([x + delta, y])
+  const top = forward([x, y - delta]), bottom = forward([x, y + delta])
+  const a = (right[0] - left[0]) / (2 * delta), b = (bottom[0] - top[0]) / (2 * delta)
+  const c = (right[1] - left[1]) / (2 * delta), d = (bottom[1] - top[1]) / (2 * delta)
+  return { a, b, c, d, det: a * d - b * c }
+}
+
+function rasterMapping(width: number, height: number, forward: MapCoordinate, inverse: MapCoordinate,
+  frame: ReturnType<typeof registrationFrame>, extraChecks: XY[] = []): RasterMapping {
+  const corners = imageCorners(width, height)
+  const center: XY = [width / 2, height / 2]
+  const mapPixelToGeo = (px: XY) => frame.toGeo(forward(px))
+  for (const point of [center, ...corners, ...extraChecks]) {
+    if (!(jacobian(forward, point).det < 0) || !validLonLat(mapPixelToGeo(point))) {
+      throw new Error('配准发生折叠、反转或越界，请检查控制点。')
+    }
+  }
+  return { mapPixelToGeo, mapGeoToPixel: geo => inverse(frame.toMetric(geo)), corners: corners.map(mapPixelToGeo),
+    rmseMetres: frame.rmseMetres, mPerPixel: Math.sqrt(-jacobian(forward, center).det) }
+}
+
+export function solveHomography(srcPx: XY[], dstGeo: XY[], width: number, height: number): RasterMapping {
+  const frame = registrationFrame(srcPx, dstGeo, width, height, 4)
+  if (hasCollinearTriple(srcPx) || hasCollinearTriple(frame.targets)) {
+    throw new Error('透视配准的任意三组图上或实地控制点不得共线。')
+  }
+  const system = srcPx.flatMap(([px, py], i) => {
+    const x = px / width, y = py / height
+    const [u, v] = frame.targets[i]
+    return [[x, y, 1, 0, 0, 0, -u * x, -u * y], [0, 0, 0, x, y, 1, -v * x, -v * y]]
+  })
+  const [a, b, c, d, e, f, g, h] = linearSolve(system, frame.targets.flatMap(([u, v]) => [[u], [v]])).flat()
+  const w = ([x, y]: XY) => 1 + g * x / width + h * y / height
+  if (imageCorners(width, height).some(point => w(point) <= 1e-9)) throw new Error('透视变换发生折叠或反转。')
+  return rasterMapping(width, height, ([x, y]) => {
+    const z = w([x, y])
+    return [(a * x / width + b * y / height + c) / z, (d * x / width + e * y / height + f) / z]
+  }, ([u, v]) => {
+    const aa = a - u * g, bb = b - u * h, cc = d - v * g, dd = e - v * h
+    const determinant = aa * dd - bb * cc
+    return [width * ((u - c) * dd - bb * (v - f)) / determinant,
+      height * (aa * (v - f) - cc * (u - c)) / determinant]
+  }, frame)
+}
+
+function spline(source: XY[], target: XY[]): MapCoordinate {
+  const origin = centroid(source)
+  const scale = Math.max(...source.map(point => Math.sqrt(squaredDistance(point, origin))))
+  const tail = ([x, y]: XY) => [1, (x - origin[0]) / scale, (y - origin[1]) / scale]
+  const radial = (a: XY, b: XY) => {
+    const r2 = squaredDistance(a, b)
+    return r2 ? .5 * r2 * Math.log(r2) : 0
+  }
+  const polynomial = source.map(tail)
+  const matrix = source.map((p, i) => [...source.map((q, j) => radial(p, q) + (i === j ? 1e-6 : 0)), ...polynomial[i]])
+  for (let term = 0; term < 3; term++) matrix.push([...polynomial.map(row => row[term]), 0, 0, 0])
+  const coefficients = linearSolve(matrix, [...target, [0, 0], [0, 0], [0, 0]])
+  return point => {
+    const basis = [...source.map(p => radial(p, point)), ...tail(point)]
+    return coefficients.reduce<XY>((sum, [x, y], i) => [sum[0] + x * basis[i], sum[1] + y * basis[i]], [0, 0])
+  }
+}
+
+export function solveThinPlateSpline(srcPx: XY[], dstGeo: XY[], width: number, height: number): RasterMapping {
+  const frame = registrationFrame(srcPx, dstGeo, width, height, 6)
+  const forward = spline(srcPx, frame.targets)
+  const estimateInverse = spline(frame.targets, srcPx)
+  const checks = [...srcPx]
+  for (let x = 0; x <= 8; x++) for (let y = 0; y <= 8; y++) checks.push([width * x / 8, height * y / 8])
+  return rasterMapping(width, height, forward, point => {
+    let pixel = estimateInverse(point)
+    for (let i = 0; i < 7; i++) {
+      const [u, v] = forward(pixel)
+      const dx = point[0] - u, dy = point[1] - v
+      const { a, b, c, d, det } = jacobian(forward, pixel)
+      if (Math.hypot(dx, dy) < 1e-6 || !(det < 0)) break
+      pixel = [pixel[0] + (d * dx - b * dy) / det, pixel[1] + (a * dy - c * dx) / det]
+    }
+    return pixel
+  }, frame, checks)
+}
+
+export function overlayPixelToGeo(overlay: Overlay, px: XY): XY {
+  if (overlay.mapping) return overlay.mapping.mapPixelToGeo(px)
+  const { center, horizontal, vertical } = overlayAxes(overlay.corners)
+  const u = px[0] / (overlay.width ?? 1) - .5, v = px[1] / (overlay.height ?? 1) - .5
+  return [center[0] + u * horizontal[0] + v * vertical[0], center[1] + u * horizontal[1] + v * vertical[1]]
+}
+
+export function overlayGeoToPixel(overlay: Overlay, geo: XY): XY {
+  if (overlay.mapping) return overlay.mapping.mapGeoToPixel(geo)
+  const [u, v] = overlayImageOffset(overlay, geo)
+  return [(u + .5) * (overlay.width ?? 1), (v + .5) * (overlay.height ?? 1)]
+}
+
+export function sampleOverlayGrid(overlay: Overlay, cols = 8, rows = 8) {
+  return Array.from({ length: rows + 1 }, (_, y) => Array.from({ length: cols + 1 }, (_, x) =>
+    overlayPixelToGeo(overlay, [x / cols * (overlay.width ?? 1), y / rows * (overlay.height ?? 1)])))
+}
+
+export function transformRegistration(overlay: Overlay, current: Registration,
+  { offset = [0, 0], metres = [0, 0], scale = 1, rotation = 0 }: { offset?: XY; metres?: XY; scale?: number; rotation?: number }) {
+  const center = overlayPixelToGeo(overlay, [(overlay.width ?? 1) / 2, (overlay.height ?? 1) / 2])
+  const [dx, dy] = metresPerDegree(center[1])
+  const a = Math.cos(rotation * radians) * scale, b = Math.sin(rotation * radians) * scale
+  const move = (geo: XY): XY => {
+    const [x, y] = localOffset(center, geo)
+    return [center[0] + offset[0] + (x * a + y * b + metres[0]) / dx,
+      center[1] + offset[1] + (-x * b + y * a + metres[1]) / dy]
+  }
+  return { opacity: current.opacity, transform_mode: current.transform_mode, corners: overlay.corners.map(move),
+    control_points: current.control_points?.map(point => ({ pixel: point.pixel, geo: move(point.geo) })) }
 }

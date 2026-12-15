@@ -6,6 +6,7 @@ from io import BytesIO
 from pathlib import Path
 import re
 from threading import Lock
+from typing import Literal
 
 import cv2
 import fitz
@@ -40,6 +41,11 @@ class ColorRule(BaseModel):
             raise ValueError("颜色通道须在 0–255 之间")
 
 
+class ControlPoint(BaseModel):
+    pixel: XY
+    geo: XY
+
+
 class Registration(BaseModel):
     center_lon: float = Field(DEFAULT_ANCHOR[0], ge=-180, le=180)
     center_lat: float = Field(DEFAULT_ANCHOR[1], gt=-90, lt=90)
@@ -48,6 +54,8 @@ class Registration(BaseModel):
     m_per_pixel: float | None = Field(None, gt=0)
     rotation_deg: float = 0
     corners: list[XY] | None = Field(None, min_length=4, max_length=4)
+    transform_mode: Literal["affine", "homography", "tps"] | None = None
+    control_points: list[ControlPoint] | None = Field(None, max_length=64)
     opacity: float = Field(.55, ge=0, le=1)
 
 
@@ -586,7 +594,7 @@ def analyze(plan: Plan, options: PlanOptions, llm_overrides=None):
     registration = options.registration
     height, width = plan.rgb.shape[:2]
     params = registration.model_dump(exclude={"opacity"}, exclude_none=True)
-    manual_scale = {"m_per_pixel", "width_m", "height_m", "corners"} & params.keys()
+    manual_scale = {"m_per_pixel", "width_m", "height_m", "corners", "control_points"} & params.keys()
     if not manual_scale and plan.scale["m_per_pixel"] is not None:
         params.setdefault("m_per_pixel", plan.scale["m_per_pixel"])
     transform = pixel_transform(width, height, **params)
@@ -594,7 +602,7 @@ def analyze(plan: Plan, options: PlanOptions, llm_overrides=None):
     parcels, swatches, unmatched, warnings, boundary, roads = extract(plan, transform, overrides, options.color_rules)
     metadata = plan_metadata(plan, swatches=swatches)
     metadata["scale"] = {**plan.scale, "m_per_pixel": transform.m_per_pixel, "needs_scale_confirm": False}
-    manual_position = {"center_lon", "center_lat", "rotation_deg", "corners"} & registration.model_fields_set
+    manual_position = {"center_lon", "center_lat", "rotation_deg", "corners", "control_points"} & registration.model_fields_set
     if manual_scale:
         metadata["scale"]["source"] = "manual_affine"
     if not manual_position:
@@ -602,9 +610,13 @@ def analyze(plan: Plan, options: PlanOptions, llm_overrides=None):
     corners = [(0, 0), (width, 0), (width, height), (0, height)]
     metadata["registration"] = {
         "corners": [list(transform.to_geo(Point(x, y)).coords[0]) for x, y in corners],
-        "matrix": transform.matrix, "opacity": registration.opacity,
+        "opacity": registration.opacity,
+        "transform_mode": transform.mode, "control_points": params.get("control_points"),
+        "rmse_m": transform.rmse_m,
         "position_source": "manual_affine" if manual_position else "default_anchor",
     }
+    if transform.mode == "affine":
+        metadata["registration"]["matrix"] = transform.matrix
     metadata["unmatched_enclosures"] = unmatched
     package = plan_package(parcels, transform.frame, options.config, boundary, roads)
     return {**metadata, **package, "warnings": [*plan.warnings, *warnings, *package["warnings"]]}

@@ -28,10 +28,10 @@ import Style from 'ol/style/Style.js'
 import Text from 'ol/style/Text.js'
 import { createBasemap, DATA_CRS, VIEW_CRS } from '../basemap'
 import { noDataColor, num, pct, penetrationBuckets, penetrationColor, recommendedPoints, tierColor, tierText, tiers } from '../presentation'
-import { allocations, footprint, localOffset, moveRegistration, overlayAxes, overlayImageOffset, registrationPosition,
-  sampleParcel, solveTwoPointRegistration, summarizeArea, type Allocation, type RegistrationMode, type RegistrationPosition,
+import { allocations, footprint, localOffset, overlayGeoToPixel, overlayPixelToGeo, sampleOverlayGrid,
+  sampleParcel, smoothZoneOutline, summarizeArea, transformRegistration, type Allocation, type RegistrationMode,
   type RegistrationPreview } from '../spatial'
-import type { Area, Basemap, Overlay, Parcel, Period, Perspective, PointDCRecommendation, SearchItem, ViewMode, XY } from '../types'
+import type { Area, Basemap, ControlPoint, Overlay, Parcel, Period, Perspective, PointDCRecommendation, Registration, SearchItem, ViewMode, XY } from '../types'
 
 const props = defineProps<{
   period?: Period; perspective: Perspective; mode: ViewMode; basemap: Basemap; zoneId: string
@@ -41,7 +41,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   parcel: [Allocation]; point: [PointDCRecommendation]; zone: [string]; economy: []
-  'registration-change': [RegistrationPosition]; 'update:registrationMode': [RegistrationMode]
+  'registration-change': [Registration]; 'control-pick': [XY]; 'control-drag': [number, keyof ControlPoint, XY]; 'stop-picking': []
   'update:showRegisteredOverlay': [boolean]; 'update:registeredOpacity': [number]
 }>()
 const frame = ref<HTMLElement>()
@@ -63,7 +63,7 @@ const summary = computed(() => {
   catch { return null }
 })
 const zoneGeometries = computed(() => Object.entries(props.period?.zones ?? {}).map(([zoneId, result]) =>
-  ({ zoneId, geometry: result.zone.geometry ?? footprint(result.zone.parcels ?? []) })))
+  ({ zoneId, geometry: result.zone.display_geometry ?? result.zone.geometry ?? footprint(result.zone.parcels ?? []) })))
 const recommendations = computed(() => props.period ? recommendedPoints(props.period.point_dc_recommendations, props.perspective) : [])
 const pointKey = (id: string, zone: string | null) => JSON.stringify([id, zone])
 const pointsByParcel = computed(() => new globalThis.Map(recommendations.value.map(point =>
@@ -85,7 +85,7 @@ const directSupply = new VectorSource<Feature<Geometry>>()
 const focused = new VectorSource<Feature<Geometry>>()
 const drawn = new VectorSource()
 const located = new VectorSource()
-const base = new LayerGroup()
+const base = new LayerGroup({ zIndex: 0 })
 const delineation = new Style({ stroke: new Stroke({ color: '#215380', width: 2, lineDash: [6, 4] }),
   fill: new Fill({ color: '#4e97cb24' }), image: new Circle({ radius: 6, fill: new Fill({ color: '#174c79' }) }) })
 let map: Map | undefined
@@ -113,9 +113,9 @@ function hatchFill(color: string) {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 9
   const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = withAlpha(color, '45')
+  ctx.fillStyle = withAlpha(color, '28')
   ctx.fillRect(0, 0, 9, 9)
-  ctx.strokeStyle = '#4f5d70a0'
+  ctx.strokeStyle = '#4f5d7070'
   ctx.beginPath()
   ctx.moveTo(-2, 2); ctx.lineTo(2, -2)
   ctx.moveTo(0, 9); ctx.lineTo(9, 0)
@@ -125,43 +125,57 @@ function hatchFill(color: string) {
 }
 
 const parcelLayer = new VectorLayer({
-  source: parcels,
+  source: parcels, zIndex: 2,
   style: feature => {
     const { parcel, zoneId } = feature.get('row') as Allocation
-    const core = props.mode === 'recommendation' && coresByZone.value[zoneId ?? '']?.has(parcel.id)
-    if (props.mode === 'recommendation' && !core) return undefined
+    if (props.mode === 'recommendation') {
+      const core = coresByZone.value[zoneId ?? '']?.has(parcel.id)
+      return cachedStyle(core ? 'core-parcel' : 'recommendation-parcel', () => new Style({
+        fill: new Fill({ color: core ? '#008a8855' : '#00000000' }),
+        stroke: new Stroke({ color: core ? '#006b65' : '#3b566e38', width: core ? 2 : .75 }),
+      }))
+    }
+    if (props.mode === 'heat') return undefined
     const hasLoad = parcel.dc_penetration != null && parcel.total_load_mw > 0
-    const color = core ? '#008a88' : penetrationColor(hasLoad ? parcel.dc_penetration : null)
-    const fill = props.mode === 'heat' ? '00' : core ? '55' : hasLoad ? 'dc' : '66'
-    return cachedStyle('p' + color + fill + Boolean(core), () => new Style({
+    const color = penetrationColor(hasLoad ? parcel.dc_penetration : null)
+    const fill = hasLoad ? 'dc' : '66'
+    return cachedStyle('p' + color + fill, () => new Style({
       fill: new Fill({ color: withAlpha(color, fill) }),
-      stroke: new Stroke({ color: core ? '#006b65' : props.mode === 'heat' ? '#63819873' : hasLoad ? '#fffffff0' : '#ffffff80',
-        width: core ? 2 : 1 }),
+      stroke: new Stroke({ color: hasLoad ? '#fffffff0' : '#ffffff80', width: 1 }),
     }))
   },
 })
+const rounded = { lineJoin: 'round', lineCap: 'round' } as const
 const zoneLayer = new VectorLayer({
-  source: zones, declutter: 'zones',
-  style: (feature, resolution) => {
+  source: zones, declutter: 'zones', zIndex: 4,
+  style: feature => {
+    if (props.mode === 'parcels') return cachedStyle('parcel-zone', () =>
+      new Style({ stroke: new Stroke({ color: '#3c5c7880', width: 1.25, ...rounded }) }))
     const id = feature.getId() as string
     const zone = props.period?.zones[id]
     const decision = zone?.decisions[props.perspective]
     const tiered = props.mode === 'recommendation'
     const gray = tiered && decision?.is_gray_zone
     const selected = props.zoneId === id
-    const color = tiered ? tierColor(decision) : '#517596'
-    const label = (tiered || resolution < 54) ? (zone?.zone.zone_name || id) + (tiered ? '\n' + tierText(decision).split(' ')[0] : '') : ''
-    return new Style({
-      fill: new Fill({ color: gray ? cachedStyle('h' + color, () => new Style({ fill: new Fill({ color: hatchFill(color) }) })).getFill()!.getColor() : tiered ? withAlpha(color, '55') : '#567c9e08' }),
-      stroke: new Stroke({ color, width: selected ? 2.5 : 1.25, lineDash: gray ? [6, 4] : undefined }),
-      text: label ? new Text({ text: label, font: '600 12px system-ui', fill: new Fill({ color: '#1f3f60' }),
-        stroke: new Stroke({ color: '#fff', width: 4 }), overflow: true, offsetY: tiered ? 0 : 12 }) : undefined,
-    })
+    const name = zone?.zone.zone_name || id
+    const color = tiered ? tierColor(decision) : selected ? '#0d3b66' : '#1b3a5c'
+    const fill = tiered ? new Fill({ color: gray
+      ? cachedStyle('h' + color, () => new Style({ fill: new Fill({ color: hatchFill(color) }) })).getFill()!.getColor()
+      : withAlpha(color, '30') }) : undefined
+    return [
+      new Style({ fill, stroke: new Stroke({ color: tiered ? '#ffffffcc' : '#ffffffe6',
+        width: tiered ? (selected ? 4.4 : 3.4) : (selected ? 4.8 : 3.8), ...rounded }) }),
+      new Style({ zIndex: 1, stroke: new Stroke({ color, ...rounded,
+        width: tiered ? (selected ? 2.6 : 1.9) : (selected ? 2.5 : 1.8), lineDash: gray ? [7, 4] : undefined }),
+        text: new Text({ text: tiered ? name + '\n' + tierText(decision).split(' ')[0] : name,
+          font: '600 12px system-ui', fill: new Fill({ color: '#1f3f60' }),
+          stroke: new Stroke({ color: '#fff', width: 4 }), overflow: true, offsetY: tiered ? 0 : 12 }) }),
+    ]
   },
 })
-const pathLayer = new VectorLayer({ source: paths, declutter: 'trunk' })
+const pathLayer = new VectorLayer({ source: paths, declutter: 'trunk', zIndex: 5 })
 const pointLayer = new VectorLayer({
-  source: directSupply, declutter: 'direct-supply',
+  source: directSupply, declutter: 'direct-supply', zIndex: 6,
   style: feature => {
     const point = feature.get('point') as PointDCRecommendation
     const active = point === hoveredPoint
@@ -182,32 +196,27 @@ const pointLayer = new VectorLayer({
   },
 })
 const focusLayer = new VectorLayer({
-  source: focused, style: new Style({
+  source: focused, zIndex: 7, style: new Style({
     fill: new Fill({ color: '#ffe07930' }), stroke: new Stroke({ color: '#0c5e72', width: 4 }),
     image: new Circle({ radius: 14, fill: new Fill({ color: '#00746a35' }), stroke: new Stroke({ color: '#f1b627', width: 3 }) }),
   }),
 })
-const selectionLayer = new VectorLayer({ source: drawn, style: delineation })
-const searchLayer = new VectorLayer({ source: located, style: delineation })
+const selectionLayer = new VectorLayer({ source: drawn, zIndex: 8, style: delineation })
+const searchLayer = new VectorLayer({ source: located, zIndex: 8, style: delineation })
 
 const registrationActive = computed(() => Boolean(props.previewing && props.overlay && props.registration))
-const aligning = computed(() => registrationActive.value && props.registrationMode === 'two-point')
-const alignmentPoints = shallowRef<XY[]>([])
-const alignmentLabels = ['图A', '实A', '图B', '实B']
-const alignmentSteps = [
-  '在控规图上点击第 1 个地标（图A）', '在天地图底图上点击该地标真实位置（实A）',
-  '在控规图上点击第 2 个较远地标（图B）', '在天地图底图上点击该地标真实位置（实B）',
-]
-const pickingMapTarget = computed(() => aligning.value && alignmentPoints.value.length % 2 === 1)
-const registrationError = ref('')
-const registrationNotice = ref('')
+const aligning = computed(() => registrationActive.value && Boolean(props.registration?.picking))
+const pickingMapTarget = computed(() => aligning.value && Boolean(props.registration?.pendingPixel))
 const controlsSource = new VectorSource<Feature<Geometry>>({ wrapX: false })
 const alignmentSource = new VectorSource<Feature<Geometry>>({ wrapX: false })
-const controlsLayer = new VectorLayer({ source: controlsSource, zIndex: 3 })
-const alignmentLayer = new VectorLayer({ source: alignmentSource, zIndex: 4 })
-let paperDrag: { kind: 'move' | 'scale' | 'rotate'; plan: RegistrationPreview['plan']
-  position: RegistrationPosition; start: XY } | undefined
-let markerTimer: number | undefined
+const skeletonSource = new VectorSource<Feature<Geometry>>({ wrapX: false })
+const controlsLayer = new VectorLayer({ source: controlsSource, zIndex: 15 })
+const alignmentLayer = new VectorLayer({ source: alignmentSource, zIndex: 16 })
+const skeletonLayer = new VectorLayer({ source: skeletonSource, zIndex: 13 })
+type PaperHandle = 'move' | 'rotate' | number
+type ControlHandle = { index: number; key: keyof ControlPoint }
+let paperDrag: { kind: PaperHandle | ControlHandle; overlay: Overlay; current: Registration; start: XY
+  pair?: ControlPoint; shift: boolean } | undefined
 
 const controlLine = [
   new Style({ stroke: new Stroke({ color: '#fff', width: 3 }) }),
@@ -230,38 +239,42 @@ const overlaySource = imageSource((extent, resolution, pixelRatio, size) => {
   drawRegistrationRaster(ctx, raster, props.overlay, extent, pixelRatio / resolution)
   return canvas
 })
-const overlayLayer = new ImageLayer({ source: overlaySource, visible: false, className: 'ol-layer registration-layer' })
-
-let geographicRaster: HTMLCanvasElement | undefined
+const overlayLayer = new ImageLayer({ source: overlaySource, zIndex: 1, visible: false, className: 'ol-layer registration-layer' })
 const unproject = (coordinate: number[]): XY => transform(coordinate, VIEW_CRS, DATA_CRS) as XY
 
 function drawRegistrationRaster(ctx: CanvasRenderingContext2D, image: HTMLImageElement, overlay: Overlay,
   extent: number[], pixelsPerMetre: number) {
-  const { width, height } = ctx.canvas
-  if (!width || !height) return
-  const [west, north] = unproject([extent[0], extent[3]])
-  const south = unproject([extent[0], extent[3] - height / pixelsPerMetre])[1]
-  const { center, horizontal, vertical } = overlayAxes(overlay.corners)
-  const xScale = pixelsPerMetre * project([1, 0])[0]
-  const yScale = height / (south - north)
-  const origin = center.map((value, i) => value - (horizontal[i] + vertical[i]) / 2)
-  geographicRaster ??= document.createElement('canvas')
-  geographicRaster.width = width
-  geographicRaster.height = height
-  const geographic = geographicRaster.getContext('2d')!
-  geographic.setTransform(horizontal[0] * xScale / image.width, horizontal[1] * yScale / image.width,
-    vertical[0] * xScale / image.height, vertical[1] * yScale / image.height,
-    (origin[0] - west) * xScale, (origin[1] - north) * yScale)
-  geographic.drawImage(image, 0, 0)
-
-  // Mercator is linear in longitude. Warp only the latitude axis so clicks can
-  // invert the same geographic affine transform used by the backend.
-  let sourceY = 0
-  for (let y = 0; y < height; y += 16) {
-    const end = Math.min(y + 16, height)
-    const nextY = end === height ? height : (unproject([extent[0], extent[3] - end / pixelsPerMetre])[1] - north) * yScale
-    ctx.drawImage(geographicRaster, 0, sourceY, width, nextY - sourceY, 0, y, width, end - y)
-    sourceY = nextY
+  const cols = overlay.mapping ? 12 : 8, rows = cols
+  const geoGrid = sampleOverlayGrid(overlay, cols, rows)
+  const grid = geoGrid.map(row => row.map(geo => {
+    const [x, y] = project(geo)
+    return [(x - extent[0]) * pixelsPerMetre, (extent[3] - y) * pixelsPerMetre]
+  }))
+  const dx = image.width / cols, dy = image.height / rows
+  // Expand each clip by a fraction of a device pixel to cover antialiasing gaps.
+  // Layer opacity is applied after the mesh is rendered.
+  function drawTriangle(a: number[], b: number[], c: number[], sx: number, sy: number, direction: number) {
+    if (Math.max(a[0], b[0], c[0]) < 0 || Math.min(a[0], b[0], c[0]) > ctx.canvas.width ||
+        Math.max(a[1], b[1], c[1]) < 0 || Math.min(a[1], b[1], c[1]) > ctx.canvas.height) return
+    const horizontal = [(b[0] - a[0]) / (dx * direction), (b[1] - a[1]) / (dx * direction)]
+    const vertical = [(c[0] - a[0]) / (dy * direction), (c[1] - a[1]) / (dy * direction)]
+    const cx = (a[0] + b[0] + c[0]) / 3, cy = (a[1] + b[1] + c[1]) / 3
+    ctx.save()
+    ctx.beginPath()
+    for (const [x, y] of [a, b, c]) {
+      const radius = Math.hypot(x - cx, y - cy) || 1
+      ctx.lineTo(x + .8 * (x - cx) / radius, y + .8 * (y - cy) / radius)
+    }
+    ctx.closePath()
+    ctx.clip()
+    ctx.setTransform(horizontal[0], horizontal[1], vertical[0], vertical[1],
+      a[0] - sx * horizontal[0] - sy * vertical[0], a[1] - sx * horizontal[1] - sy * vertical[1])
+    ctx.drawImage(image, 0, 0)
+    ctx.restore()
+  }
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    drawTriangle(grid[y][x], grid[y][x + 1], grid[y + 1][x], x * dx, y * dy, 1)
+    drawTriangle(grid[y + 1][x + 1], grid[y + 1][x], grid[y][x + 1], (x + 1) * dx, (y + 1) * dy, -1)
   }
 }
 
@@ -286,11 +299,11 @@ const heatCanvasSource = imageSource((extent, resolution, pixelRatio, size) => {
   }
   return canvas
 })
-const heatCanvas = new ImageLayer({ source: heatCanvasSource, visible: false })
+const heatCanvas = new ImageLayer({ source: heatCanvasSource, zIndex: 3, visible: false })
 
 function syncOverlay() {
   overlayLayer.setVisible(Boolean(props.overlay))
-  overlayLayer.setZIndex(props.previewing ? 1 : 0)
+  overlayLayer.setZIndex(props.previewing ? 12 : 1)
   const src = props.overlay?.src ?? ''
   if (imageUrl !== src) {
     imageUrl = src
@@ -316,24 +329,23 @@ function syncOverlayOpacity() {
 
 function registrationHandles() {
   const resolution = map?.getView().getResolution()
-  if (!registrationActive.value || props.registrationMode === 'map' || !props.overlay || !resolution) return
-  const { center, horizontal, vertical } = overlayAxes(props.overlay.corners)
-  const onImage = (u: number, v: number) => project([
-    center[0] + u * horizontal[0] + v * vertical[0], center[1] + u * horizontal[1] + v * vertical[1],
-  ])
-  const corners = [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]]
-  const top = onImage(0, -.5)
-  const middle = project(center)
-  const dx = top[0] - middle[0]
-  const dy = top[1] - middle[1]
+  const overlay = props.overlay
+  if (!registrationActive.value || !overlay || !resolution) return
+  if (props.registrationMode === 'map' && !aligning.value) return
+  const [w, h] = [overlay.width ?? 1, overlay.height ?? 1]
+  const onImage = (u: number, v: number) => project(overlayPixelToGeo(overlay, [u * w, v * h]))
+  const corners = [[0, 0], [1, 0], [1, 1], [0, 1]]
+  const top = onImage(.5, 0)
+  const middle = onImage(.5, .5)
+  const dx = top[0] - middle[0], dy = top[1] - middle[1]
   const length = Math.hypot(dx, dy)
   if (!length) return
   const stem = 28 * resolution / length
   return {
     corners: corners.map(([u, v]) => onImage(u, v)),
-    outline: () => corners.flatMap(([u, v], i) => {
+    outline: corners.flatMap(([u, v], i) => {
       const [nextU, nextV] = corners[(i + 1) % corners.length]
-      return Array.from({ length: 8 }, (_, step) => onImage(u + (nextU - u) * step / 8, v + (nextV - v) * step / 8))
+      return Array.from({ length: 12 }, (_, step) => onImage(u + (nextU - u) * step / 12, v + (nextV - v) * step / 12))
     }),
     top, rotation: [top[0] + dx * stem, top[1] + dy * stem],
   }
@@ -343,7 +355,7 @@ function syncRegistrationHandles() {
   controlsSource.clear()
   const handles = registrationHandles()
   if (!handles) return
-  const vertices = handles.outline()
+  const vertices = handles.outline
   const outline = new Feature<Geometry>(new LineString([...vertices, vertices[0]]))
   outline.setStyle(controlLine)
   controlsSource.addFeature(outline)
@@ -359,14 +371,19 @@ function syncRegistrationHandles() {
   })])
 }
 
-function insideOverlay(coordinate: XY) {
-  if (!props.overlay) return false
-  try { return overlayImageOffset(props.overlay, coordinate).every(fraction => Math.abs(fraction) <= .5 + 1e-9) }
-  catch { return false }
+function insideOverlay(overlay: Overlay, coordinate: XY) {
+  try {
+    const [x, y] = overlayGeoToPixel(overlay, coordinate)
+    return x >= 0 && x <= (overlay.width ?? 1) && y >= 0 && y <= (overlay.height ?? 1)
+  } catch { return false }
 }
 
-function paperHandle(pixel: number[], coordinate: XY): 'move' | 'scale' | 'rotate' | undefined {
-  if (props.registrationMode !== 'paper') return
+function paperHandle(pixel: number[], coordinate: XY): PaperHandle | ControlHandle | undefined {
+  if (!registrationActive.value || aligning.value || !props.overlay) return
+  const control = map?.forEachFeatureAtPixel(pixel, feature => feature.get('control') as ControlHandle | undefined,
+    { layerFilter: layer => layer === alignmentLayer, hitTolerance: 2 })
+  if (control) return control
+  if (props.registrationMode !== 'free-transform') return
   const handles = registrationHandles()
   if (!handles) return
   const near = (position: number[]) => {
@@ -374,8 +391,9 @@ function paperHandle(pixel: number[], coordinate: XY): 'move' | 'scale' | 'rotat
     return hit && Math.hypot(hit[0] - pixel[0], hit[1] - pixel[1]) <= 11
   }
   if (near(handles.rotation)) return 'rotate'
-  if (handles.corners.some(near)) return 'scale'
-  if (insideOverlay(coordinate)) return 'move'
+  const corner = handles.corners.findIndex(near)
+  if (corner >= 0) return corner
+  if (insideOverlay(props.overlay, coordinate)) return 'move'
 }
 
 const paperInteraction = new PointerInteraction({
@@ -383,34 +401,46 @@ const paperInteraction = new PointerInteraction({
     if (!primaryAction(event) || drawing.value || !props.overlay || !props.registration) return false
     const start = unproject(event.coordinate)
     const kind = paperHandle(event.pixel, start)
-    if (!kind) return false
-    try {
-      const { plan } = props.registration
-      paperDrag = { kind, plan, position: registrationPosition(plan, props.overlay), start }
-      clearAlignment()
-      if (target.value) target.value.style.cursor = 'grabbing'
-      return true
-    } catch (e) { registrationError.value = (e as Error).message; return false }
+    if (kind === undefined) return false
+    paperDrag = { kind, overlay: props.overlay, current: props.registration.current, start,
+      pair: typeof kind === 'object' ? props.registration.pairs[kind.index] : undefined,
+      shift: Boolean((event.originalEvent as MouseEvent).shiftKey) }
+    if (target.value) target.value.style.cursor = 'grabbing'
+    return true
   },
   handleDragEvent(event) {
-    if (!paperDrag || !registrationActive.value || props.registrationMode !== 'paper') return
-    const { kind, plan, position, start } = paperDrag
+    if (!paperDrag || !registrationActive.value) return
+    const { kind, overlay, current, start, pair } = paperDrag
     const point = unproject(event.coordinate)
-    try {
-      if (kind === 'move') {
-        emit('registration-change', moveRegistration(plan, position, { offset: [point[0] - start[0], point[1] - start[1]] }))
-      } else {
-        const center: XY = [position.center_lon, position.center_lat]
-        const [x0, y0] = localOffset(center, start)
-        const [x, y] = localOffset(center, point)
-        const radius = Math.hypot(x, y)
-        if (Math.hypot(x0, y0) < .001 || radius < .001) return
-        const rotation = (Math.atan2(y0 * x - x0 * y, x0 * x + y0 * y)) * 180 / Math.PI
-        emit('registration-change', moveRegistration(plan, position,
-          kind === 'scale' ? { scale: radius / Math.hypot(x0, y0) } : { rotation }))
+    const offset: XY = [point[0] - start[0], point[1] - start[1]]
+    const shifted = ([x, y]: XY): XY => [x + offset[0], y + offset[1]]
+    if (typeof kind === 'object' && pair) {
+      if (kind.key === 'geo') emit('control-drag', kind.index, 'geo', shifted(pair.geo))
+      else {
+        const pixel = overlayGeoToPixel(overlay, shifted(overlayPixelToGeo(overlay, pair.pixel)))
+        if (pixel[0] >= 0 && pixel[0] <= (overlay.width ?? 1) && pixel[1] >= 0 && pixel[1] <= (overlay.height ?? 1)) {
+          emit('control-drag', kind.index, 'pixel', pixel)
+        }
       }
-      registrationError.value = ''
-    } catch (e) { registrationError.value = (e as Error).message }
+      return
+    }
+    if (kind === 'move') {
+      emit('registration-change', transformRegistration(overlay, current, { offset }))
+      return
+    }
+    const shift = Boolean((event.originalEvent as MouseEvent).shiftKey || paperDrag.shift)
+    if (typeof kind === 'number' && !shift) {
+      const corners = overlay.corners.map((corner, i) => i === kind ? shifted(corner) : corner)
+      emit('registration-change', { transform_mode: 'homography', corners, opacity: current.opacity })
+      return
+    }
+    const center = overlayPixelToGeo(overlay, [(overlay.width ?? 1) / 2, (overlay.height ?? 1) / 2])
+    const [x0, y0] = localOffset(center, start), [x, y] = localOffset(center, point)
+    const initialRadius = Math.hypot(x0, y0), radius = Math.hypot(x, y)
+    if (initialRadius < .001 || radius < .001) return
+    const rotation = Math.atan2(y0 * x - x0 * y, x0 * x + y0 * y) * 180 / Math.PI
+    emit('registration-change', transformRegistration(overlay, current,
+      kind === 'rotate' ? { rotation } : { scale: radius / initialRadius }))
   },
   handleUpEvent() {
     paperDrag = undefined
@@ -419,73 +449,57 @@ const paperInteraction = new PointerInteraction({
   },
 })
 
-function clearAlignment() {
-  window.clearTimeout(markerTimer)
-  alignmentPoints.value = []
-  registrationError.value = ''
-  registrationNotice.value = ''
-}
-
-function cancelAlignment() {
-  clearAlignment()
-  emit('update:registrationMode', 'paper')
-}
-
-function undoAlignment() {
-  alignmentPoints.value = alignmentPoints.value.slice(0, -1)
-  registrationError.value = ''
-}
-
-function pickAlignment(point: XY) {
-  if (!aligning.value || !props.registration) return
-  if (!pickingMapTarget.value && !insideOverlay(point)) {
-    registrationError.value = '请在控规图的虚线边界内选取地标。'
-    return
-  }
-  const next = [...alignmentPoints.value, point]
-  registrationError.value = ''
-  if (next.length < 4) { alignmentPoints.value = next; return }
-  const [imageA, targetA, imageB, targetB] = next
-  const { plan, current } = props.registration
-  try {
-    const position = solveTwoPointRegistration(plan, current, props.anchor, imageA, targetA, imageB, targetB)
-    alignmentPoints.value = next
-    registrationNotice.value = '两点已对齐，配准参数已更新。'
-    emit('registration-change', position)
-    emit('update:registrationMode', 'paper')
-    markerTimer = window.setTimeout(() => {
-      alignmentPoints.value = []
-      registrationNotice.value = ''
-    }, 3600)
-  } catch (e) { registrationError.value = (e as Error).message }
-}
-
 function syncAlignmentMarkers() {
   alignmentSource.clear()
-  const markers = alignmentPoints.value.map(project)
-  for (let i = 0; i < markers.length; i++) {
-    const mapPoint = i % 2 === 1
-    const color = mapPoint ? '#087063' : '#185a80'
-    const marker = new Feature<Geometry>(new Point(markers[i]))
+  const overlay = props.overlay
+  if (!registrationActive.value || !props.registration || !overlay) return
+  const { pairs, pendingPixel } = props.registration
+  const mark = (coordinate: number[], index: number, key: keyof ControlPoint, paired: boolean) => {
+    const field = key === 'geo'
+    const color = field ? '#087063' : '#185a80'
+    const marker = new Feature<Geometry>(new Point(coordinate))
+    if (paired) marker.set('control', { index, key })
     marker.setStyle(new Style({ zIndex: 1,
-      image: new Circle({ radius: 5.5, fill: new Fill({ color }), stroke: new Stroke({ color: '#fff', width: 2 }) }),
-      text: new Text({ text: alignmentLabels[i], font: '700 12px system-ui', offsetY: mapPoint ? 14 : -14,
+      image: new Circle({ radius: 5.5, displacement: paired ? [field ? 8 : -8, 0] : [0, 0],
+        fill: new Fill({ color }), stroke: new Stroke({ color: '#fff', width: 2 }) }),
+      text: new Text({ text: (field ? '实' : '图') + (index + 1), font: '700 12px system-ui',
+        offsetX: paired ? (field ? 8 : -8) : 0, offsetY: field ? 15 : -15,
         fill: new Fill({ color }), stroke: new Stroke({ color: '#fff', width: 4 }) }),
     }))
     alignmentSource.addFeature(marker)
-    if (mapPoint) {
-      const link = new Feature<Geometry>(new LineString([markers[i - 1], markers[i]]))
-      link.setStyle(alignmentLine)
-      alignmentSource.addFeature(link)
-    }
   }
+  pairs.forEach((pair, index) => {
+    const image = project(overlayPixelToGeo(overlay, pair.pixel)), actual = project(pair.geo)
+    const link = new Feature<Geometry>(new LineString([image, actual]))
+    link.setStyle(alignmentLine)
+    alignmentSource.addFeature(link)
+    mark(image, index, 'pixel', true)
+    mark(actual, index, 'geo', true)
+  })
+  if (pendingPixel) mark(project(overlayPixelToGeo(overlay, pendingPixel)), pairs.length, 'pixel', false)
+}
+
+function syncSkeleton() {
+  skeletonSource.clear()
+  const result = props.registration?.skeleton
+  if (!result) return
+  const addLines = (lines: XY[][], color: string) => {
+    const style = new Style({ stroke: new Stroke({ color, width: 2.2, ...rounded }) })
+    skeletonSource.addFeatures(lines.map(line => {
+      const feature = new Feature<Geometry>(new LineString(line.map(project)))
+      feature.setStyle(style)
+      return feature
+    }))
+  }
+  addLines(result.reference_skeleton_geo, '#ec7609')
+  addLines(result.plan_skeleton_geo, '#00ccd6')
 }
 
 function onEscape(event: KeyboardEvent) {
   if (event.key !== 'Escape' || !aligning.value) return
   event.preventDefault()
   event.stopPropagation()
-  cancelAlignment()
+  emit('stop-picking')
 }
 
 function updateLayers() {
@@ -499,7 +513,8 @@ function updateLayers() {
       probe.getExtension('WEBGL_lose_context')?.loseContext()
       heat = new Heatmap({ source: points, radius: radius.value, blur: blur.value, weight: 'intensity',
         gradient: ['#518dbd', '#30b2a0', '#f3d34b', '#f28732', '#bc3135'] })
-      map.getLayers().insertAt(4, heat)
+      heat.setZIndex(3)
+      map.addLayer(heat)
     } else fallbackHeat.value = true
   }
   heat?.setVisible(props.mode === 'heat')
@@ -517,7 +532,7 @@ function refreshGeography() {
   }))
   zones.addFeatures(zoneGeometries.value.flatMap(zone => {
     if (!zone.geometry) return []
-    const feature = areaFeature(zone.geometry)
+    const feature = areaFeature(smoothZoneOutline(zone.geometry))
     feature.setId(zone.zoneId)
     return [feature]
   }))
@@ -615,8 +630,9 @@ function flash(geometries: Geometry[]) {
 }
 
 function focusZone(id: string) {
-  const geometry = zones.getFeatureById(id)?.getGeometry()
-  if (!map || !geometry) return
+  const original = zoneGeometries.value.find(zone => zone.zoneId === id)?.geometry
+  if (!map || !original) return
+  const geometry = format.readGeometry(original, orientation)
   flash([geometry])
   map.getView().cancelAnimations()
   map.getView().fit(geometry.getExtent(), { padding: [58, 52, 52, 52], maxZoom: 17, duration: 360 })
@@ -698,6 +714,7 @@ function startDrawing() {
   clearHover()
   drawing.value = true
   draw = new Draw({ type: 'Polygon', stopClick: true, source: drawn, style: delineation })
+  draw.getOverlay().setZIndex(8)
   draw.on('drawend', event => {
     const geometry = event.feature.getGeometry()
     if (geometry) {
@@ -720,6 +737,24 @@ function locate(item: SearchItem) {
     located.addFeature(new Feature(new Point(center)))
     map.getView().animate({ center, zoom: Math.max(15, map.getView().getZoom() ?? 15), duration: 250 })
   }
+}
+
+function viewport() {
+  if (!map) return
+  const view = map.getView(), center = view.getCenter(), size = map.getSize()
+  if (!center || !size?.[0]) return
+  const [west, , east] = view.calculateExtent(size)
+  const geo = unproject(center)
+  const widthMetres = Math.abs(localOffset(unproject([west, center[1]]), unproject([east, center[1]]))[0])
+  return { center: geo, widthMetres }
+}
+
+function resizeViewport(widthMetres: number) {
+  if (!map) return
+  map.updateSize()
+  const current = viewport()
+  const resolution = map.getView().getResolution()
+  if (resolution && current?.widthMetres) map.getView().setResolution(resolution * widthMetres / current.widthMetres)
 }
 
 function searchExtent() {
@@ -770,10 +805,10 @@ function focusForRegistration() {
 }
 function hoverAt(pixel: number[], coordinate: number[]) {
   if (drawing.value || paperDrag || aligning.value) return
-  const handle = registrationActive.value && paperHandle(pixel, unproject(coordinate))
-  if (handle) {
+  const handle = paperHandle(pixel, unproject(coordinate))
+  if (handle !== undefined) {
     clearHover()
-    if (target.value) target.value.style.cursor = handle === 'move' ? 'move' : handle === 'scale' ? 'nwse-resize' : 'grab'
+    if (target.value) target.value.style.cursor = handle === 'move' ? 'move' : typeof handle === 'number' ? 'nwse-resize' : 'grab'
     return
   }
   const point = map?.forEachFeatureAtPixel(pixel, feature => feature.get('point') as PointDCRecommendation,
@@ -805,21 +840,24 @@ onMounted(() => {
     target: target.value, view: new View({ projection: VIEW_CRS, center: project(props.anchor), zoom: 12, maxZoom: 22 }),
     controls: controls({ zoom: false, rotate: false, attributionOptions: { collapsible: false } }).extend([new ScaleLine()]),
     layers: [base, overlayLayer, zoneLayer, heatCanvas, parcelLayer, pathLayer, focusLayer, pointLayer, searchLayer, selectionLayer,
-      controlsLayer, alignmentLayer],
+      skeletonLayer, controlsLayer, alignmentLayer],
   })
   map.addInteraction(paperInteraction)
   map.getView().on('change:resolution', syncRegistrationHandles)
-  map.on('click', event => { if (aligning.value) pickAlignment(unproject(event.coordinate)) })
+  map.on('click', event => { if (aligning.value) emit('control-pick', unproject(event.coordinate)) })
   map.on('dblclick', () => aligning.value ? false : undefined)
   map.on('singleclick', event => {
     if (drawing.value || registrationActive.value) return
-    const hit = map?.forEachFeatureAtPixel(event.pixel, (feature, layer) => {
-      if (layer === pointLayer || layer === pathLayer || layer === parcelLayer || layer === zoneLayer) return { feature, layer }
-    }, { hitTolerance: 4 })
-    if (hit?.layer === pointLayer) emit('point', hit.feature.get('point'))
-    else if (hit?.layer === parcelLayer) emit('parcel', hit.feature.get('row'))
-    else if (hit?.layer === pathLayer) emit('zone', hit.feature.get('zone'))
-    else if (hit?.layer === zoneLayer) emit('zone', String(hit.feature.getId()))
+    const hit = (layer: VectorLayer) => map?.forEachFeatureAtPixel(event.pixel, feature => feature,
+      { layerFilter: candidate => candidate === layer, hitTolerance: 4 })
+    const point = hit(pointLayer)?.get('point')
+    if (point) { emit('point', point); return }
+    const path = hit(pathLayer)?.get('zone')
+    if (path) { emit('zone', path); return }
+    const parcel = hit(parcelLayer)?.get('row') ?? parcels.getFeaturesAtCoordinate(event.coordinate)[0]?.get('row')
+    if (parcel) { emit('parcel', parcel); return }
+    const zone = hit(zoneLayer)?.getId()
+    if (zone !== undefined) emit('zone', String(zone))
   })
   map.on('pointermove', event => {
     if (event.dragging) clearHover()
@@ -832,35 +870,26 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onEscape, true)
-  window.clearTimeout(markerTimer)
   map?.getView().un('change:resolution', syncRegistrationHandles)
   clearFocus(); cancelDrawing(); map?.dispose(); heat?.dispose()
 })
 watch(() => props.basemap, syncBasemap)
 watch(() => [props.overlay, props.previewing], syncOverlay)
 watch(() => [props.overlay?.opacity, aligning.value, pickingMapTarget.value], syncOverlayOpacity)
-watch(() => [props.overlay, registrationActive.value, props.registrationMode], syncRegistrationHandles)
+watch(() => [props.overlay, registrationActive.value, props.registrationMode, aligning.value], syncRegistrationHandles)
+watch(() => [props.overlay, props.registration], syncAlignmentMarkers)
+watch(() => props.registration?.skeleton, syncSkeleton)
 watch(registrationActive, active => {
   if (active) cancelDrawing()
-  else { paperDrag = undefined; clearAlignment() }
+  else paperDrag = undefined
   clearHover()
 })
-watch(() => props.registrationMode, mode => {
-  clearHover()
-  if (mode !== 'paper' || alignmentPoints.value.length !== 4) clearAlignment()
-})
-watch(() => props.overlay?.corners.flat().join(','), () => {
-  if (aligning.value && alignmentPoints.value.length) {
-    clearAlignment()
-    registrationError.value = '图纸位置已变更，请重新选取地标。'
-  }
-})
-watch(alignmentPoints, syncAlignmentMarkers)
+watch(() => props.registrationMode, clearHover)
 watch(() => [props.period, props.project], refreshGeography)
 watch(() => [props.mode, props.perspective], () => { refreshHeat(); refreshPaths(); refreshPoints(); updateLayers() })
 watch(() => props.zoneId, () => zoneLayer.changed())
 watch([radius, blur], () => { heat?.setRadius(radius.value); heat?.setBlur(blur.value); heatCanvasSource.changed() })
-defineExpose({ exportPng, searchExtent, locate, fit, fitOverlay, focusZone, focusPoint })
+defineExpose({ exportPng, searchExtent, locate, fit, fitOverlay, focusZone, focusPoint, viewport, resizeViewport })
 </script>
 
 <template>
@@ -881,17 +910,14 @@ defineExpose({ exportPng, searchExtent, locate, fit, fitOverlay, focusZone, focu
         </div>
       </div>
       <p v-if="tileWarning" class="tile-status notice error" role="status">瓦片加载失败，请检查底图定位设置。</p>
-      <div v-if="aligning" class="alignment-guide">
-        <p role="status"><strong>第 {{ Math.min(4, alignmentPoints.length + 1) }}/4 步</strong>
-          {{ alignmentSteps[alignmentPoints.length] }}</p>
-        <p v-if="registrationError" class="alignment-error" role="alert">{{ registrationError }}</p>
-        <div class="row-actions">
-          <button :disabled="alignmentPoints.length === 0" @click="undoAlignment">撤销上一步</button>
-          <button @click="cancelAlignment">取消</button>
-        </div>
+      <div v-if="aligning && registration" class="alignment-guide">
+        <p role="status"><strong>第 {{ registration.pairs.length + 1 }}/{{ registration.pointLimit }} 组</strong>
+          先点击控规图上的地标 → 再点击底图对应真实位置</p>
+        <small>{{ pickingMapTarget ? '请点击底图对应真实位置' : '请点击图纸上的地标' }}</small>
       </div>
-      <p v-else-if="registrationNotice || registrationError" class="alignment-guide alignment-feedback"
-        :class="{ 'alignment-error': registrationError }" role="status">{{ registrationError || registrationNotice }}</p>
+      <div v-if="registration?.skeleton" class="alignment-guide skeleton-guide">
+        <span><i></i>图纸道路与水岸</span><span><i></i>参考道路与水岸</span>
+      </div>
       <div v-if="drawing" class="map-status">点击添加顶点，双击结束，Esc 取消</div>
       <div v-else-if="period && !hasGeography && !overlay" class="map-empty">
         <h2>当前片区没有地理边界</h2>
@@ -957,10 +983,10 @@ defineExpose({ exportPng, searchExtent, locate, fit, fitOverlay, focusZone, focu
   font-size: .81rem;
 }
 .alignment-guide p { margin: 0 0 5px; }
+.skeleton-guide { display: flex; gap: 12px; }
+.skeleton-guide i { display: inline-block; width: 12px; height: 3px; margin-right: 4px; vertical-align: middle; background: #00ccd6; }
+.skeleton-guide span + span i { background: #ec7609; }
 .alignment-guide strong { margin-right: 4px; }
-.alignment-guide button { min-height: 25px; padding: 2px 7px; font-size: .76rem; }
-.alignment-feedback { top: auto; bottom: 38px; left: auto; margin: 0; pointer-events: none; color: #087063; }
-.alignment-error { color: #982524; }
 .summary-above-legend { top: 48px; right: 10px; bottom: auto; left: auto; }
 .penetration-legend, .parcel-tooltip {
   position: absolute; z-index: 1; pointer-events: none; border: 1px solid #9fb6c880;

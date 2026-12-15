@@ -528,6 +528,7 @@ class GridInput(BaseModel):
     zone_id: str = Field(min_length=1)
     zone_name: str | None = None
     geometry: AreaGeometry | None = None
+    display_geometry: AreaGeometry | None = None
     area_km2: Positive | None = None
     planning_nature: PlanningNature = "new"
     coincidence_factor: float | None = Field(None, ge=.5, le=1)

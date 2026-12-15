@@ -1,6 +1,6 @@
-# 区域交直流技术应用研判与电压等级序列规划工作台 — 权威技术规格书（SPEC V1.3）
+# 区域交直流技术应用研判与电压等级序列规划工作台 — 权威技术规格书（SPEC V1.4）
 
-> **修订时间**：2026-12-15（V1.3 全链路工程成熟版）  
+> **修订时间**：2026-12-16（V1.4 平滑片区外轮廓与多模式非线性配准版）  
 > **GitHub 仓库**：`https://github.com/xxbbin/Application-analysis-of-DC-technology`  
 > **本地开发目录**：`C:\Users\Administrator\.gemini\antigravity\scratch\dc-planning-workbench`  
 > **架构模式**：单一 Python 权威计算核心（FastAPI，默认端口 `8530`）+ Vue 3 / TypeScript / OpenLayers 极简三步流独立 Web 工作台（同源静态托管，零公网 CDN）  
@@ -30,6 +30,10 @@
    - **静态初投资（`万元`）极简并列对照**：`NetworkPlanResult` 输出 `static_station_investment_wan`、`static_line_investment_wan`、`static_interzone_investment_wan` 与 `static_total_investment_wan`（三项求和严格守恒 `< 1e-8`）；前端排名表加 1 列 `静态初投资(万)`，六维拆解表并列 1 列 `静态初投资(万元)`（严格隔离流量与存量量纲，零冗余文字），同步写入 Excel 第 6 表；
    - **片区卡片高度修复**：`.zone-list` 改纵向 `flex` 滚动（`max-height: 280px`）、`.zone-card` 设 `flex: 0 0 auto; min-height: auto;`，彻底消除 3 行信息被压扁截断问题；
    - **首次进入不自动加载内置算例**：启动仅拉取 `/api/spec`，直接进入干净主工作台（顶栏 `未加载项目`、左侧纯净底图、右侧紧凑空态含 `打开数据输入` 入口）；横琴演示与三片区基准算例保留在 `① 数据输入` 内按需加载。
+5. **V1.4（平滑片区外轮廓、点状直供默认折叠与栅格多模式非线性配准）**：
+   - **显示与计算分离的平滑外包轮廓 (`display_geometry` + `smoothZoneOutline`)**：对多洞/锯齿控规片区生成仅用于显示的平滑外轮廓（计算几何与面积守恒误差 `< 1e-8` 零改动）；`推荐方案图` 采用低透明填充（~19%）+ 圆润外框 + 下层极淡地块轮廓；`直流负荷热力图` 将片区外轮廓置顶于热力图层之上、无填充、高对比双层描边且隐藏内部地块杂线；
+   - **点状直流直供默认折叠**：右侧「研判结论」中默认收起并在标题栏显示推荐数与合计年省，按需展开；
+   - **栅格配准重构（PDF/JPG/PNG 统一）**：取消 6 项手工数值输入与旧 2 点对齐，无比例尺图片自动按视野落位停靠；全面支持直接拖动平移、自由拉角透视变形、旋转与 12×12 实时网格渲染；提供 **`4 控制点`（单应透视 Homography）**、**`6 控制点`（薄板样条 TPS）**、**`道路骨架匹配`（天地图无注记 `vec_w` 或上传参考路网 GeoJSON 的道路+水系双骨架距离变换吸合，接口 `POST /api/ingest/plan/skeleton-match`）** 三种互斥模式，仅展示当前所选模式按钮。
 
 ---
 
@@ -115,10 +119,10 @@
 每次迭代完成后必须在工作区本地环境全部通过：
 
 ```powershell
-# 1. 后端全量测试（当前基线：32 / 32 PASS）
+# 1. 后端全量测试（当前基线：37 / 37 PASS）
 .\.venv\Scripts\python.exe -m unittest discover -s backend\tests -t . -v
 
-# 2. 前端类型检查 + 单元测试 + 生产构建与零公网 CDN 校验（当前基线：37 / 37 PASS）
+# 2. 前端类型检查 + 单元测试 + 生产构建与零公网 CDN 校验（当前基线：45 / 45 PASS）
 Set-Location frontend
 npm.cmd run typecheck
 npm.cmd run test

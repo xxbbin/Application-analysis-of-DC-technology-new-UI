@@ -276,6 +276,43 @@ def _polygonal(geometry):
     return union_all([part for part in geometry.geoms if isinstance(part, (Polygon, MultiPolygon))])
 
 
+def _exterior_parts(geometry, min_area):
+    parts = geometry.geoms if isinstance(geometry, MultiPolygon) else (
+        (geometry,) if isinstance(geometry, Polygon) else getattr(geometry, "geoms", ())
+    )
+    return [Polygon(part.exterior) for part in parts if isinstance(part, Polygon) and part.area >= min_area]
+
+
+def _display_outline(shape, others, projection):
+    if shape is None or projection is None:
+        return None
+    complex_shape = (isinstance(shape, MultiPolygon) or len(shape.interiors) > 0
+                     or len(shape.exterior.coords) > 60)
+    if not complex_shape:
+        return None
+    closed = shape.buffer(55, join_style="round", quad_segs=4).buffer(-48, join_style="round", quad_segs=4)
+    min_area = max(3000.0, shape.area * 0.015)
+    parts = _exterior_parts(closed, min_area)
+    if not parts:
+        return None
+    envelope = union_all(parts)
+    if others is not None and not others.is_empty:
+        trimmed = envelope.difference(others)
+        kept = _exterior_parts(trimmed, min_area)
+        if kept:
+            envelope = union_all(kept)
+    smoothed = envelope.simplify(18, preserve_topology=True)
+    smoothed = smoothed.buffer(6, join_style="round", quad_segs=3).buffer(-6, join_style="round", quad_segs=3)
+    final_parts = _exterior_parts(smoothed, min_area)
+    if not final_parts:
+        return None
+    combined = final_parts[0] if len(final_parts) == 1 else MultiPolygon(final_parts)
+    try:
+        return projection.unproject(combined)
+    except ValueError:
+        return None
+
+
 def prepare_zones(request: PlanningRequest, horizon: Horizon, kb: KnowledgeBase | None = None):
     """规范化手工片区或地块网格，返回片区、公共投影及未分配部分。"""
     kb = kb or default_spec()
@@ -340,7 +377,14 @@ def prepare_zones(request: PlanningRequest, horizon: Horizon, kb: KnowledgeBase 
     for key, grid in grids.items():
         rows = assigned[key]
         results = _calculate_zone_parcels(rows, request, horizon, kb, projection)
-        zones.append(zone_parcel_summary(grid, results, request, projection))
+        summary = zone_parcel_summary(grid, results, request, projection)
+        if summary.display_geometry is None and key in grid_shapes:
+            neighbor_shapes = [s for other, s in grid_shapes.items() if other != key and s.distance(grid_shapes[key]) <= 120]
+            others = union_all(neighbor_shapes).buffer(2, join_style="round", quad_segs=2) if neighbor_shapes else None
+            display = _display_outline(grid_shapes[key], others, projection)
+            if display is not None:
+                summary = summary.model_copy(update={"display_geometry": display})
+        zones.append(summary)
     # An uncovered part cannot transfer cooling to another uncovered parcel.
     uncovered = [
         _calculate_zone_parcels([row], request.model_copy(update={"district_cooling": False}), horizon, kb, projection)[0]

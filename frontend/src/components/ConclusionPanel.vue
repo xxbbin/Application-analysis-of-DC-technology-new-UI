@@ -83,8 +83,11 @@ watch(() => [props.period, props.perspective], () => { expanded.value = false })
         </button>
       </div>
     </section>
-    <section class="stack point-section">
-      <div class="card-line"><h3>点状直流直供推荐</h3><span class="count-chip">{{ summary.count }} 处</span></div>
+    <details class="point-details stack">
+      <summary class="point-details-summary">
+        <strong>点状直流直供推荐</strong><span class="count-chip">{{ summary.count }} 处</span>
+        <span class="point-details-saving">{{ summary.count > 0 ? '年省 ' + num(summary.saving, 2) + ' 万元/年' : '当前口径无推荐' }}</span>
+      </summary>
       <p class="point-summary">共识别 <strong>{{ summary.count }}</strong> 处推荐单点 · 预计合计年省 <strong>{{ num(summary.saving, 3) }}</strong> 万元/年</p>
       <p v-if="userInvestment" class="point-tip">建议由用户红线内专变或综合能源项目投资，电网提供 10kV 交流接入。</p>
       <div v-if="!summary.count && perspective !== social && socialCount" class="point-tip stack">
@@ -106,7 +109,7 @@ watch(() => [props.period, props.perspective], () => { expanded.value = false })
       <button v-if="summary.count > 10" class="expand-points" :aria-expanded="expanded" @click="expanded = !expanded">
         {{ expanded ? '收起至前 10 处' : '展开全部 ' + summary.count + ' 处' }}
       </button>
-    </section>
+    </details>
     <details v-if="importInfo" class="inner-details import-info"><summary>导入与覆盖信息</summary><p>{{ importInfo }}</p></details>
   </section>
 </template>

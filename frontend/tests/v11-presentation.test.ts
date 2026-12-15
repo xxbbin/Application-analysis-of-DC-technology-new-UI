@@ -3,10 +3,11 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import canonical from '../../spec/canonical_spec.json'
+import ConclusionPanel from '../src/components/ConclusionPanel.vue'
 import SettingsDrawer from '../src/components/SettingsDrawer.vue'
 import { hybridModeLabel, planningText, perspectives, pointInvestmentAdvice, recommendedPoints, summarizePoints } from '../src/presentation'
 import { pearlRiverDeltaSequenceIds, planningNature, settingsChanged, settingsValues } from '../src/state'
-import type { Perspective, PlanningRequest, PointDCRecommendation } from '../src/types'
+import type { Evaluation, Period, Perspective, PlanningRequest, PointDCRecommendation } from '../src/types'
 
 const [social, utility, financial] = perspectives
 function point(id: string, savings: [number, number, number], zone = 'east'): PointDCRecommendation {
@@ -47,6 +48,22 @@ describe('点状直流直供', () => {
       .toBe('投资界面建议：全社会与电网侧双赢，电网或用户投资均可形成经济闭环。')
     expect(pointInvestmentAdvice(point('C', [0, -1, -1])))
       .toBe('当前条件下建议保留常规 10/0.4kV 交流台区供电。')
+  })
+
+  it('点状直流直供推荐默认折叠，在摘要显示处数和年省', () => {
+    const period = { zones: {}, decisions: {}, best_partitioned: {}, unified_rankings: [],
+      point_dc_recommendations: input } as unknown as Period
+    const host = document.createElement('div')
+    const app = createApp(ConclusionPanel, { period, result: { near: period, far: period } as Evaluation,
+      perspective: social, zoneId: '', threshold: .3, name: () => '', importInfo: '' })
+    app.mount(host)
+    try {
+      const details = host.querySelector<HTMLDetailsElement>('.point-details')!
+      expect(details.open).toBe(false)
+      expect(details.querySelector('summary')?.textContent).toContain('3 处')
+      expect(details.querySelector('summary')?.textContent).toContain('年省 7 万元/年')
+      expect(details.querySelectorAll('.point-card')).toHaveLength(3)
+    } finally { app.unmount() }
   })
 })
 

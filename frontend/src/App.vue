@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { api, downloadBlob, downloadName } from './api'
 import { defaultBasemap } from './basemap'
 import { pct, perspectiveLabels, planRanking, planningText } from './presentation'
-import { allocations, type Allocation, type RegistrationMode, type RegistrationPreview } from './spatial'
+import { allocations, previewOverlay as makeOverlay, type Allocation, type RegistrationMode, type RegistrationPreview } from './spatial'
 import { createWorkbench, overrideParcel, settingsChanged, snapshot, withNature } from './state'
 import type { Basemap, Horizon, Nature, Overlay, ParcelInput, Perspective, PhaseYAxis, PlanningRequest, PlanResult,
   PointDCRecommendation, Preview, SearchItem, Sensitivity, Settings, Spec, ViewMode } from './types'
@@ -36,7 +36,7 @@ const registeredOverlay = shallowRef<Overlay | null>(null)
 const showRegisteredOverlay = ref(false)
 const registeredOpacity = ref(0)
 const registration = shallowRef<RegistrationPreview | null>(null)
-const registrationMode = ref<RegistrationMode>('paper')
+const registrationMode = ref<RegistrationMode>('free-transform')
 const inputDialog = ref<InstanceType<typeof DataInputDialog>>()
 const mapView = ref<InstanceType<typeof MapWorkspace>>()
 const results = ref<HTMLElement>()
@@ -76,7 +76,6 @@ const overlay = computed(() => {
   return showRegisteredOverlay.value && registeredOverlay.value
     ? { ...registeredOverlay.value, opacity: registeredOpacity.value } : null
 })
-watch(registration, value => { if (!value) registrationMode.value = 'paper' })
 const statusText = computed(() => busy.value || (pending.value ? '正在计算双水平年与三口径…' : ''))
 const hasSettingsChanges = computed(() => spec.value && analysis.value && settingsChanged(spec.value, analysis.value.request))
 
@@ -169,10 +168,11 @@ async function importPreview(preview: Preview, label = '平台 GeoJSON / JSON') 
   await evaluateInput(preview.planning_request, { label, preview })
 }
 async function importPlan(result: PlanResult) {
-  const mapped = result.registration ? {
-    src: 'data:image/png;base64,' + result.preview_base64, corners: result.registration.corners,
-    opacity: result.registration.opacity ?? previewOverlay.value?.opacity ?? spec.value!.plan_defaults.opacity,
-  } : undefined
+  const position = result.registration
+  const mapped = position ? makeOverlay(result, { corners: position.corners, transform_mode: position.transform_mode,
+    control_points: position.control_points ?? undefined,
+    opacity: position.opacity ?? previewOverlay.value?.opacity ?? spec.value!.plan_defaults.opacity,
+  }, spec.value!.plan_defaults.anchor) ?? undefined : undefined
   const label = result.coordinate_system ? 'DXF 控规图' : '控规图纸解析'
   if (result.llm) result.warnings = [...result.warnings,
     result.llm.ok ? '视觉模型定类 ' + result.llm.classified + ' 项' : '视觉模型调用失败，已采用离线识图。' + (result.llm.message ?? '')]
@@ -198,7 +198,14 @@ function closeInput() {
   docked.value = false
   previewOverlay.value = null
   registration.value = null
-  registrationMode.value = 'paper'
+  registrationMode.value = 'free-transform'
+}
+const getViewport = () => mapView.value?.viewport()
+async function dockPreview(value: boolean) {
+  const previous = getViewport()
+  docked.value = value
+  await nextTick()
+  if (previous) mapView.value?.resizeViewport(previous.widthMetres)
 }
 async function fitMap() {
   await nextTick()
@@ -338,9 +345,10 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
     <div class="workspace-grid">
       <div class="map-pane" :class="{ 'with-registration': docked }">
         <DataInputDialog v-if="spec && showInput" ref="inputDialog" v-model:registration-mode="registrationMode"
-          :spec="spec" :initial="manualRequest" :busy="!!statusText" :error="error" @registration="registration = $event"
+          :spec="spec" :initial="manualRequest" :busy="!!statusText" :error="error" :basemap="basemap"
+          :get-viewport="getViewport" @registration="registration = $event"
           @close="closeInput" @demo="loadDemo" @benchmark="loadManual()" @manual="loadManual" @platform="importPreview"
-          @plan="importPlan" @overlay="previewOverlay = $event" @preview="docked = $event" @fit="fitPreview" />
+          @plan="importPlan" @overlay="previewOverlay = $event" @preview="dockPreview" @fit="fitPreview" />
         <section id="map-panel" class="panel work-area" aria-label="空间研判">
           <header class="map-heading">
             <nav class="workspace-tabs" aria-label="地图图层">
@@ -348,11 +356,13 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
             </nav>
           </header>
           <MapWorkspace v-if="spec" ref="mapView" :period="period" :perspective="perspective" :mode="mode" :basemap="basemap"
-            v-model:registration-mode="registrationMode" v-model:show-registered-overlay="showRegisteredOverlay"
+            :registration-mode="registrationMode" v-model:show-registered-overlay="showRegisteredOverlay"
             v-model:registered-opacity="registeredOpacity" :has-registered-overlay="!!registeredOverlay" :registration="registration"
             :anchor="spec.plan_defaults.anchor" :zone-id="zoneId" :project="String(dataRevision)"
             :overlay="overlay" :previewing="docked" :gray-fraction="spec.decision_defaults.gray_zone_fraction"
             @registration-change="inputDialog?.applyRegistration($event)"
+            @control-pick="inputDialog?.pickControl($event)" @control-drag="(index, key, value) => inputDialog?.dragControl(index, key, value)"
+            @stop-picking="inputDialog?.stopPicking()"
             @parcel="inspectParcel" @point="inspectPoint($event, true)" @zone="selectZone" @economy="selectTab('economy'); revealResults()" />
         </section>
       </div>

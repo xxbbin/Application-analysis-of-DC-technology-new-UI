@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { insidePolygon, localOffset, moveRegistration, polygons, previewOverlay, registrationPosition,
-  sampleParcel, solveTwoPointRegistration, summarizeArea } from '../src/spatial'
+  sampleOverlayGrid, sampleParcel, smoothZoneOutline, solveHomography, solveThinPlateSpline, summarizeArea } from '../src/spatial'
 import type { Area, Overlay, Parcel, Preflight, Registration, XY } from '../src/types'
 
 const rectangle = (a: number, b: number, c: number, d: number): Area & { type: 'Polygon' } => ({
@@ -67,35 +67,50 @@ describe('控规图交互配准', () => {
     { label: '已旋转且宽高比例不同', current: { center_lon: 113.4, rotation_deg: 38, width_m: 8400, height_m: 3600, opacity: .51 } },
     { label: '手填平行四边形', current: { opacity: .51, corners: [[113.4, 22.16], [113.46, 22.15], [113.47, 22.12], [113.41, 22.13]] } },
   ]
-  it.each(starts)('$label精确往返，并生成可传入后端的相似变换', ({ current }) => {
+  it.each(starts)('$label可精确映射同一组四点', ({ current }) => {
     const before = previewOverlay(plan, current, anchor)!
-    const expected = { center_lon: 114.32, center_lat: 52.08, m_per_pixel: 3.483, rotation_deg: -57.34 }
-    const target = previewOverlay(plan, { ...expected, opacity: current.opacity }, anchor)!
-    const pixelA: XY = [507.3, 220.6]
-    const pixelB: XY = [1824.6, 1293.75]
-    const targetA = atPixel(target, pixelA)
-    const targetB = atPixel(target, pixelB)
-    const solved = solveTwoPointRegistration(plan, current, anchor, atPixel(before, pixelA), targetA, atPixel(before, pixelB), targetB)
-    expect(Object.keys(solved).sort()).toEqual(['center_lat', 'center_lon', 'm_per_pixel', 'rotation_deg'])
-    for (const key of Object.keys(expected) as (keyof typeof expected)[]) {
-      expect(solved[key]).toBeCloseTo(expected[key], 8)
-    }
-    const aligned = previewOverlay(plan, { ...solved, opacity: current.opacity }, anchor)!
-    for (const [pixel, destination] of [[pixelA, targetA], [pixelB, targetB]]) {
-      atPixel(aligned, pixel).forEach((value, i) => expect(Math.abs(value - destination[i])).toBeLessThan(1e-10))
-    }
-    const [a, b, c, d] = aligned.corners
-    for (const i of [0, 1]) expect(a[i] + c[i]).toBeCloseTo(b[i] + d[i], 11)
+    const pixels: XY[] = [[200, 150], [2000, 200], [2180, 1300], [250, 1450]]
+    const targets = pixels.map(pixel => atPixel(before, pixel))
+    const solved = solveHomography(pixels, targets, plan.width_px, plan.height_px)
+    expect(solved.rmseMetres).toBeLessThan(1e-7)
+    pixels.forEach((px, i) => {
+      expect(solved.mapPixelToGeo(px)[0]).toBeCloseTo(targets[i][0], 12)
+      expect(solved.mapPixelToGeo(px)[1]).toBeCloseTo(targets[i][1], 12)
+      solved.mapGeoToPixel(targets[i]).forEach((value, axis) => expect(value).toBeCloseTo(px[axis], 7))
+    })
   })
 
-  it('拒绝不足 1 像素及不足 1 米的配准点', () => {
-    const current = { opacity: .45 }
-    const overlay = previewOverlay(plan, current, anchor)!
-    const a = atPixel(overlay, [200, 200])
-    const nearby = atPixel(overlay, [200.5, 200])
-    const b = atPixel(overlay, [950, 725])
-    expect(() => solveTwoPointRegistration(plan, current, anchor, a, anchor, nearby, [113.53, 22.14])).toThrow('1 像素')
-    expect(() => solveTwoPointRegistration(plan, current, anchor, a, anchor, b, [113.515001, 22.13])).toThrow('1 米')
+  it('恢复非平行四边形透视投影，并拒绝共线或折叠的点', () => {
+    const source: XY[] = [[0, 0], [2400, 0], [2400, 1600], [0, 1600]]
+    const target = ([x, y]: XY): XY => {
+      const divisor = 1 + x * .0001 - y * .00006
+      return [anchor[0] + (x + .05 * y) / divisor * 1e-5, anchor[1] + (.08 * x - y) / divisor * 1e-5]
+    }
+    const solved = solveHomography(source, source.map(target), 2400, 1600)
+    const inner: XY = [1000, 1000]
+    solved.mapPixelToGeo(inner).forEach((value, i) => expect(value).toBeCloseTo(target(inner)[i], 12))
+    expect(solved.rmseMetres).toBeGreaterThan(1)
+    expect(() => solveHomography([[0, 0], [10, 10], [20, 20], [0, 20]], source.map(target), 2400, 1600)).toThrow('共线')
+    expect(() => solveHomography(source, source.map(target).reverse(), 2400, 1600)).toThrow(/折叠|反转/)
+  })
+
+  it('薄板样条精确拟合六点且给出连续的双向内部网格', () => {
+    const source: XY[] = [[0, 0], [2400, 0], [2400, 1600], [0, 1600], [1200, 750], [600, 1100]]
+    const dest = source.map(([x, y], i): XY => [anchor[0] + (x + (i === 4 ? 30 : 0)) * 1e-5,
+      anchor[1] - (y + (i === 5 ? 45 : 0)) * 1e-5])
+    const solved = solveThinPlateSpline(source, dest, 2400, 1600)
+    source.forEach((px, i) => solved.mapPixelToGeo(px).forEach((value, axis) => expect(value).toBeCloseTo(dest[i][axis], 11)))
+    const inner: XY = [800, 900]
+    const projected = solved.mapPixelToGeo(inner)
+    expect(projected[0]).toBeGreaterThan(anchor[0] + .008)
+    solved.mapGeoToPixel(projected).forEach((value, i) => expect(value).toBeCloseTo(inner[i], 6))
+    const overlay = previewOverlay(plan, { opacity: .55, transform_mode: 'tps',
+      control_points: source.map((pixel, i) => ({ pixel, geo: dest[i] })) }, anchor)!
+    const grid = sampleOverlayGrid(overlay, 3, 16)
+    expect(grid).toHaveLength(17)
+    expect(grid[9]).toHaveLength(4)
+    expect(grid[9][1]).toEqual(projected)
+    expect(() => solveThinPlateSpline(source.slice(1), dest.slice(1), 2400, 1600)).toThrow('6')
   })
 
   it('米制微调准确，等比缩放与旋转固定图心', () => {
@@ -110,5 +125,38 @@ describe('控规图交互配准', () => {
     expect(adjusted.center_lat).toBe(start.center_lat)
     expect(adjusted.m_per_pixel).toBeCloseTo(1.818, 10)
     expect(adjusted.rotation_deg).toBeCloseTo(24.5, 10)
+  })
+})
+
+describe('供电片区显示轮廓', () => {
+  it('闭合多部件外环并去掉孔洞和相邻重复点，原始几何保持完整', () => {
+    const small = rectangle(113.02, 22.01, 113.021, 22.011).coordinates
+    const area: Area = { type: 'MultiPolygon', coordinates: [holed.coordinates, small] }
+    const original = structuredClone(area)
+    const smoothed = polygons(smoothZoneOutline(area))
+    expect(smoothed).toHaveLength(2)
+    for (const [outer, ...holes] of smoothed) {
+      expect(holes).toHaveLength(0)
+      expect(outer.length).toBeGreaterThanOrEqual(4)
+      expect(outer[0]).toEqual(outer.at(-1))
+    }
+    expect(area).toEqual(original)
+    const ring: XY[] = [[0, 0], [1e-13, 0], [1, 0], [1, 1], [0, 1]]
+    expect(polygons(smoothZoneOutline({ type: 'Polygon', coordinates: [ring] }))[0][0]).toEqual(rectangle(0, 0, 1, 1).coordinates[0])
+  })
+
+  it('相邻平台矩形保留精确四角和共同边界', () => {
+    const left = rectangle(0, 0, 1, 1), right = rectangle(1, 0, 2, 1)
+    expect(smoothZoneOutline(left)).toEqual(left)
+    expect(smoothZoneOutline(right)).toEqual(right)
+  })
+
+  it('阶梯边去除像素抖动，仍位于原始外接矩形内', () => {
+    const steps: XY[] = Array.from({ length: 100 }, (_, i): XY[] => [[i + 1, i], [i + 1, i + 1]]).flat()
+    const ring: XY[] = [[0, 0], ...steps, [100, -10], [0, -10], [0, 0]]
+    const [outer] = polygons(smoothZoneOutline({ type: 'Polygon', coordinates: [ring] }))[0]
+    expect(outer.length).toBeLessThan(ring.length / 3)
+    expect(outer[0]).toEqual(outer.at(-1))
+    expect(outer.every(([x, y]) => x >= 0 && x <= 100 && y >= -10 && y <= 100)).toBe(true)
   })
 })

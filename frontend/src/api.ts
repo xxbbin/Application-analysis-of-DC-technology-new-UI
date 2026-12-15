@@ -1,4 +1,5 @@
-import type { Evaluation, PlanResult, PlanningRequest, Preflight, Preview, SearchItem, Sensitivity, Spec, Vision } from './types'
+import type { Evaluation, PlanResult, PlanningRequest, Preflight, Preview, SearchItem, Sensitivity,
+  SkeletonMatch, Spec, Vision, XY } from './types'
 
 export async function send(url: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(url, init)
@@ -35,6 +36,8 @@ export const api = {
   preflight: (file: File, options?: unknown) => json<Preflight>('/api/ingest/plan/preflight', fileBody(file, options)),
   analyze: (mode: AnalyzeMode, file: File, options: unknown, vision?: Vision) =>
     json<PlanResult>('/api/ingest/plan/' + mode, fileBody(file, options, vision)),
+  skeletonMatch: (file: File, options: { initial_corners: XY[]; tianditu_tk?: string; reference_geojson?: object }) =>
+    json<SkeletonMatch>('/api/ingest/plan/skeleton-match', fileBody(file, options)),
   visionTest: (vision: Vision) => json<{ ok: boolean; message?: string }>('/api/ingest/llm/test', postBody(vision)),
   evaluate: (payload: PlanningRequest) => json<Evaluation>('/api/evaluate', postBody(payload)),
   sensitivity: (payload: Record<string, unknown>, signal?: AbortSignal) =>

@@ -289,7 +289,18 @@ tbody tr:last-child td { border-bottom: none; }
 .threshold-badge { display: inline-block; min-height: 0; margin-right: .4em; padding: 1px 5px; border-radius: 4px; background: #f1e3c5; color: inherit; font-size: .77rem; font-weight: 700; }
 .card-line { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .count-chip { border-radius: 9px; padding: 1px 8px; color: #144e47; background: #dff1ea; font-size: .77rem; font-weight: 700; white-space: nowrap; }
-.point-section { gap: 7px; }
+.point-details { border: 1px solid #cbdbe7; border-radius: 6px; padding: 0 9px; }
+.point-details-summary { cursor: pointer; padding: 8px 0; color: #173f5d; line-height: 1.55; }
+.point-details-summary .count-chip { display: inline-block; margin: 0 6px; }
+.point-details-saving { color: #21594e; font-size: .8rem; }
+.point-details[open] > :last-child { margin-bottom: 8px; }
+.point-details[open] > :not(summary) { margin-top: 7px; }
+.registration-actions .registration-methods { border-top: 1px solid #cbdbe7; padding-top: 8px; }
+.registration-opacity, .registration-opacity label { display: flex; align-items: center; gap: 6px; }
+.registration-opacity label { flex-direction: row; }
+.registration-opacity input { width: 90px; min-width: 0; }
+.registration-reference input { max-width: 100%; }
+.registration-status { color: #21594e; font-size: .8rem; }
 .point-summary, .point-tip { padding: 7px 9px; border-radius: 4px; background: #f0f8f4; color: #21594e; }
 .point-tip button { white-space: normal; justify-self: start; text-align: left; }
 .point-card, .zone-card, .point-cost-card { border: 1px solid #cfdfdb; border-radius: 6px; background: #fff; min-width: 0; }

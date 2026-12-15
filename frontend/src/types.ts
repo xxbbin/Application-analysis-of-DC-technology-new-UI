@@ -24,6 +24,7 @@ export interface Grid {
   zone_id: string
   zone_name?: string | null
   geometry?: Area | null
+  display_geometry?: Area | null
   area_km2?: number | null
   planning_nature?: Nature
   laying_mode?: Laying | null
@@ -257,11 +258,25 @@ export interface Preview {
   stats: { parcel_count: number; grid_count: number; coverage_ratio: number; area_coverage_ratio: number | null }
   warnings: string[]
 }
+export type TransformMode = 'affine' | 'homography' | 'tps'
+export interface ControlPoint { pixel: XY; geo: XY }
 export interface Registration {
   center_lon?: number; center_lat?: number; m_per_pixel?: number; rotation_deg?: number
   width_m?: number; height_m?: number; opacity: number; corners?: XY[]
+  transform_mode?: TransformMode; control_points?: ControlPoint[]
 }
-export interface Overlay { src: string; corners: XY[]; opacity: number }
+export interface RasterMapping {
+  mapPixelToGeo: (px: XY) => XY; mapGeoToPixel: (geo: XY) => XY
+  corners: XY[]; rmseMetres: number; mPerPixel: number
+}
+export interface Overlay {
+  src: string; corners: XY[]; opacity: number; width?: number; height?: number; mapping?: RasterMapping
+}
+export interface SkeletonMatch {
+  initial_overlap_score: number; overlap_score: number; mean_error_m: number | null; corners: XY[]
+  registration: Pick<Registration, 'corners' | 'transform_mode'>
+  plan_skeleton_geo: XY[][]; reference_skeleton_geo: XY[][]
+}
 export interface Swatch {
   id?: string; colors?: [number, number, number][]; land_code: string | null; land_name?: string
   label?: string; parcel_count?: number; matched_area_m2?: number
@@ -272,7 +287,10 @@ export interface Preflight {
   scale: { m_per_pixel: number | null; source: string; needs_scale_confirm: boolean; pixel_span?: number; actual_meters?: number | null }
   warnings: string[]
   coordinate_system?: string
-  registration?: { corners: XY[]; opacity?: number; position_source: string }
+  registration?: {
+    corners: XY[]; opacity?: number; position_source: string
+    transform_mode?: TransformMode; control_points?: ControlPoint[] | null; rmse_m?: number
+  }
 }
 export interface PlanResult extends Preflight, Preview {
   llm?: { ok: boolean; classified: number; message?: string }
