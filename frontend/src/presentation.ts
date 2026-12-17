@@ -14,10 +14,10 @@ const ledgerKey = {
   utility_financial_wan_yr: 'utility_financial',
 } as const
 export const tiers: Record<Tier, { label: string; color: string }> = {
-  T0: { label: '纯交流', color: '#416ba4' },
-  T1: { label: '低压直柔', color: '#14857c' },
-  T2: { label: '中压混联分供', color: '#a76516' },
-  T3: { label: '全直流', color: '#984c86' },
+  T0: { label: '纯交流', color: '#367ad5' },
+  T1: { label: '低压直柔', color: '#079583' },
+  T2: { label: '中压混联分供', color: '#d5800e' },
+  T3: { label: '全直流', color: '#a74e91' },
 }
 export const noDataColor = '#c8d2dc'
 export const penetrationBuckets = [

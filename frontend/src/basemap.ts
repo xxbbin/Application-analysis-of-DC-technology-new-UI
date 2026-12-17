@@ -7,6 +7,8 @@ import TileWMS from 'ol/source/TileWMS.js'
 import WMTS from 'ol/source/WMTS.js'
 import XYZ from 'ol/source/XYZ.js'
 import Stroke from 'ol/style/Stroke.js'
+import Fill from 'ol/style/Fill.js'
+import Text from 'ol/style/Text.js'
 import WMTSTileGrid from 'ol/tilegrid/WMTS.js'
 import { getTopLeft, getWidth } from 'ol/extent.js'
 import type { Basemap } from './types'
@@ -26,10 +28,17 @@ export const defaultBasemap: Basemap = {
 }
 
 function offline() {
+  const label = {
+    font: '500 12px system-ui', fill: new Fill({ color: '#526c87' }),
+    stroke: new Stroke({ color: '#f1f7ff', width: 3 }),
+  }
   return new Graticule({
+    lonLabelPosition: 1, latLabelPosition: 0,
+    lonLabelStyle: new Text({ ...label, textBaseline: 'top', offsetY: 9 }),
+    latLabelStyle: new Text({ ...label, textAlign: 'start', offsetX: 8 }),
     showLabels: true, wrapX: false, targetSize: 118,
     intervals: [90, 45, 20, 10, 5, 1, .5, .1, .05, .02, .01, .005, .002, .001, .0005],
-    strokeStyle: new Stroke({ color: '#8ba9be80', width: 1, lineDash: [4, 5] }),
+    strokeStyle: new Stroke({ color: '#c7ddf7', width: 1 }),
     lonLabelFormatter: value => Math.abs(value).toFixed(3) + '° ' + (value < 0 ? 'W' : 'E'),
     latLabelFormatter: value => Math.abs(value).toFixed(3) + '° ' + (value < 0 ? 'S' : 'N'),
   })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiIcon from './UiIcon.vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchPostEffect } from 'vue'
 import Feature from 'ol/Feature.js'
 import Map from 'ol/Map.js'
@@ -131,8 +132,8 @@ const parcelLayer = new VectorLayer({
     if (props.mode === 'recommendation') {
       const core = coresByZone.value[zoneId ?? '']?.has(parcel.id)
       return cachedStyle(core ? 'core-parcel' : 'recommendation-parcel', () => new Style({
-        fill: new Fill({ color: core ? '#008a8855' : '#00000000' }),
-        stroke: new Stroke({ color: core ? '#006b65' : '#3b566e38', width: core ? 2 : .75 }),
+        fill: new Fill({ color: core ? '#ffb63045' : '#00000000' }),
+        stroke: new Stroke({ color: core ? '#be6812' : '#3b566e38', width: core ? 2 : .75, lineDash: core ? [6, 4] : undefined }),
       }))
     }
     if (props.mode === 'heat') return undefined
@@ -146,8 +147,12 @@ const parcelLayer = new VectorLayer({
   },
 })
 const rounded = { lineJoin: 'round', lineCap: 'round' } as const
+// Keep all features interactive at overview scale, with detailed labels restored on zoom.
+const denseOverview = (resolution: number) =>
+  resolution > 6 && (zoneGeometries.value.length > 6 || recommendations.value.length > 30)
+
 const zoneLayer = new VectorLayer({
-  source: zones, declutter: 'zones', zIndex: 4,
+  source: zones, zIndex: 4,
   style: feature => {
     if (props.mode === 'parcels') return cachedStyle('parcel-zone', () =>
       new Style({ stroke: new Stroke({ color: '#3c5c7880', width: 1.25, ...rounded }) }))
@@ -157,7 +162,6 @@ const zoneLayer = new VectorLayer({
     const tiered = props.mode === 'recommendation'
     const gray = tiered && decision?.is_gray_zone
     const selected = props.zoneId === id
-    const name = zone?.zone.zone_name || id
     const color = tiered ? tierColor(decision) : selected ? '#0d3b66' : '#1b3a5c'
     const fill = tiered ? new Fill({ color: gray
       ? cachedStyle('h' + color, () => new Style({ fill: new Fill({ color: hatchFill(color) }) })).getFill()!.getColor()
@@ -166,31 +170,59 @@ const zoneLayer = new VectorLayer({
       new Style({ fill, stroke: new Stroke({ color: tiered ? '#ffffffcc' : '#ffffffe6',
         width: tiered ? (selected ? 4.4 : 3.4) : (selected ? 4.8 : 3.8), ...rounded }) }),
       new Style({ zIndex: 1, stroke: new Stroke({ color, ...rounded,
-        width: tiered ? (selected ? 2.6 : 1.9) : (selected ? 2.5 : 1.8), lineDash: gray ? [7, 4] : undefined }),
-        text: new Text({ text: tiered ? name + '\n' + tierText(decision).split(' ')[0] : name,
-          font: '600 12px system-ui', fill: new Fill({ color: '#1f3f60' }),
-          stroke: new Stroke({ color: '#fff', width: 4 }), overflow: true, offsetY: tiered ? 0 : 12 }) }),
+        width: tiered ? (selected ? 2.6 : 1.9) : (selected ? 2.5 : 1.8), lineDash: gray ? [7, 4] : undefined }) }),
     ]
   },
 })
-const pathLayer = new VectorLayer({ source: paths, declutter: 'trunk', zIndex: 5 })
+// Share label collision detection across layers, keeping point symbols and hit-testing independent.
+const zoneLabels = new VectorLayer({
+  source: zones, zIndex: 6.5, declutter: 'network',
+  style: (feature, resolution) => {
+    if (props.mode === 'parcels') return
+    const id = feature.getId() as string
+    const zone = props.period?.zones[id]
+    const selected = props.zoneId === id
+    const compact = denseOverview(resolution)
+    const tiered = props.mode === 'recommendation'
+    const tier = tiered ? '  ' + tierText(zone?.decisions[props.perspective]).split(' ')[0] : ''
+    const number = feature.get('number')
+    const label = compact ? number : number + '  ' + (zone?.zone.zone_name || id) + tier
+    return new Style({
+      zIndex: selected ? 1 : 0,
+      text: new Text({
+        text: label, font: '600 14px "PingFang SC", system-ui', overflow: true,
+        offsetY: compact ? -16 : tiered ? 0 : -22,
+        fill: new Fill({ color: selected ? '#fff' : '#102947' }),
+        backgroundFill: new Fill({ color: selected ? '#115edc' : '#fffffff2' }),
+        backgroundStroke: new Stroke({ color: selected ? '#115edc' : '#c1d7ec', width: 1, ...rounded }),
+        padding: compact ? [3, 5, 3, 5] : [6, 10, 6, 10],
+      }),
+    })
+  },
+})
+const pathLayer = new VectorLayer({ source: paths, declutter: 'network', zIndex: 5 })
 const pointLayer = new VectorLayer({
-  source: directSupply, declutter: 'direct-supply', zIndex: 6,
-  style: feature => {
+  source: directSupply, declutter: 'network', zIndex: 6,
+  style: (feature, resolution) => {
     const point = feature.get('point') as PointDCRecommendation
     const active = point === hoveredPoint
+    const compact = !active && denseOverview(resolution)
     if (!(feature.getGeometry() instanceof Point)) return cachedStyle(active ? 'point-outline-hover' : 'point-outline', () => new Style({
       stroke: new Stroke({ color: '#c58a14', width: active ? 3 : 2 }), fill: new Fill({ color: '#ffcf4c34' }),
     }))
+    if (compact) return cachedStyle('point-compact', () => new Style({
+      image: new Circle({ radius: 4, fill: new Fill({ color: '#145fea' }),
+        stroke: new Stroke({ color: '#fff', width: 1.5 }), declutterMode: 'none' }),
+    }))
     return [
       cachedStyle(active ? 'point-hover' : 'point-badge', () => new Style({
-        image: new Circle({ radius: active ? 10 : 7, fill: new Fill({ color: '#076e67' }),
-          stroke: new Stroke({ color: '#ffcf55', width: active ? 4 : 3 }), declutterMode: 'none' }),
+        image: new Circle({ radius: active ? 10 : 7, fill: new Fill({ color: '#145fea' }),
+          stroke: new Stroke({ color: '#ffffff', width: active ? 4 : 2.5 }), declutterMode: 'none' }),
         zIndex: 1,
       })),
       new Style({ zIndex: 2, text: new Text({
         text: point.name || point.parcel_id, offsetY: -16, font: '600 11px system-ui',
-        fill: new Fill({ color: '#114841' }), stroke: new Stroke({ color: '#ffffff', width: 4 }),
+        fill: new Fill({ color: '#184d91' }), stroke: new Stroke({ color: '#ffffff', width: 4 }),
       }) }),
     ]
   },
@@ -519,7 +551,7 @@ function updateLayers() {
   }
   heat?.setVisible(props.mode === 'heat')
   heatCanvas.setVisible(props.mode === 'heat' && fallbackHeat.value)
-  parcelLayer.changed(); zoneLayer.changed()
+  parcelLayer.changed(); zoneLayer.changed(); zoneLabels.changed()
 }
 
 function refreshGeography() {
@@ -530,10 +562,11 @@ function refreshGeography() {
     feature.set('row', row)
     return [feature]
   }))
-  zones.addFeatures(zoneGeometries.value.flatMap(zone => {
+  zones.addFeatures(zoneGeometries.value.flatMap((zone, index) => {
     if (!zone.geometry) return []
     const feature = areaFeature(smoothZoneOutline(zone.geometry))
     feature.setId(zone.zoneId)
+    feature.set('number', String(index + 1).padStart(2, '0'))
     return [feature]
   }))
   refreshHeat()
@@ -576,24 +609,28 @@ function refreshPaths() {
       const feature = new Feature(line)
       const lead = edge.kind === 'lead'
       feature.set('zone', id)
-      feature.setStyle([
-        new Style({ stroke: new Stroke({ color: lead ? '#96540d' : '#005d79', width: 3, lineDash: lead ? [7, 4] : undefined }) }),
+      const edgeStyles = [
+        new Style({ stroke: new Stroke({ color: lead ? '#96540d' : '#bc510e', width: 3, lineDash: lead ? [7, 4] : undefined }) }),
         new Style({
           geometry: new Point(line.getCoordinateAt(.5)),
           text: new Text({ text: (lead ? '接入 ' : '干线 ') + num(length, 3) + ' km'
-            + (section ? ' · ' + section + ' mm² × ' + hybrid.trunk.circuits + ' 回' : ''),
-          offsetY: lead ? 0 : -9, overflow: true, font: '600 11px system-ui',
+            + (section ? '\n' + section + ' mm² × ' + hybrid.trunk.circuits + ' 回' : ''),
+          offsetY: lead ? 0 : -44, overflow: true, font: '600 11px system-ui',
           fill: new Fill({ color: lead ? '#7b490f' : '#203847' }), stroke: new Stroke({ color: '#fff', width: 4 }) }),
         }),
-      ])
+      ]
+      feature.setStyle((_, resolution) => denseOverview(resolution) ? edgeStyles[0] : edgeStyles)
       paths.addFeature(feature)
     }
     const site = new Feature(new Point(project(hybrid.hub_coordinates_lonlat)))
     site.set('zone', id)
-    site.setStyle(new Style({ image: new Circle({ radius: 5, fill: new Fill({ color: '#244a68' }),
-      stroke: new Stroke({ color: '#fff', width: 2 }) }),
+    const marker = new Circle({ radius: 5, fill: new Fill({ color: '#244a68' }), stroke: new Stroke({ color: '#fff', width: 2 }) })
+    const station = new Style({ image: marker })
+    const labeledStation = new Style({
+      image: marker,
       text: new Text({ text: '换流站', offsetY: 13, fill: new Fill({ color: '#173b50' }), stroke: new Stroke({ color: '#fff', width: 3 }) }),
-    }))
+    })
+    site.setStyle((_, resolution) => denseOverview(resolution) ? station : labeledStation)
     paths.addFeature(site)
   }
 }
@@ -622,6 +659,7 @@ function clearFocus() {
 function flash(geometries: Geometry[]) {
   clearFocus()
   focused.addFeatures(geometries.map(geometry => new Feature(geometry)))
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
   let pulses = 0
   focusTimer = window.setInterval(() => {
     focusLayer.setOpacity(++pulses % 2 ? .28 : 1)
@@ -770,7 +808,7 @@ function exportPng(): Promise<Blob> {
   const canvas = document.createElement('canvas')
   canvas.width = width; canvas.height = height
   const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = '#e6eff6'
+  ctx.fillStyle = '#f1f7ff'
   ctx.fillRect(0, 0, width, height)
   for (const layer of target.value.querySelectorAll<HTMLCanvasElement>('.ol-layer canvas, canvas.ol-layer')) {
     if (!layer.width || !layer.height || layer.parentElement?.style.display === 'none') continue
@@ -838,8 +876,12 @@ watchPostEffect(() => {
 onMounted(() => {
   map = new Map({
     target: target.value, view: new View({ projection: VIEW_CRS, center: project(props.anchor), zoom: 12, maxZoom: 22 }),
-    controls: controls({ zoom: false, rotate: false, attributionOptions: { collapsible: false } }).extend([new ScaleLine()]),
-    layers: [base, overlayLayer, zoneLayer, heatCanvas, parcelLayer, pathLayer, focusLayer, pointLayer, searchLayer, selectionLayer,
+    controls: controls({
+      zoomOptions: { zoomInTipLabel: '放大', zoomOutTipLabel: '缩小' },
+      rotateOptions: { label: 'N', autoHide: false, tipLabel: '恢复正北方向' },
+      attributionOptions: { collapsible: false },
+    }).extend([new ScaleLine()]),
+    layers: [base, overlayLayer, zoneLayer, zoneLabels, heatCanvas, parcelLayer, pathLayer, focusLayer, pointLayer, searchLayer, selectionLayer,
       skeletonLayer, controlsLayer, alignmentLayer],
   })
   map.addInteraction(paperInteraction)
@@ -856,7 +898,7 @@ onMounted(() => {
     if (path) { emit('zone', path); return }
     const parcel = hit(parcelLayer)?.get('row') ?? parcels.getFeaturesAtCoordinate(event.coordinate)[0]?.get('row')
     if (parcel) { emit('parcel', parcel); return }
-    const zone = hit(zoneLayer)?.getId()
+    const zone = hit(zoneLayer)?.getId() ?? hit(zoneLabels)?.getId()
     if (zone !== undefined) emit('zone', String(zone))
   })
   map.on('pointermove', event => {
@@ -887,28 +929,31 @@ watch(registrationActive, active => {
 watch(() => props.registrationMode, clearHover)
 watch(() => [props.period, props.project], refreshGeography)
 watch(() => [props.mode, props.perspective], () => { refreshHeat(); refreshPaths(); refreshPoints(); updateLayers() })
-watch(() => props.zoneId, () => zoneLayer.changed())
+watch(() => props.zoneId, () => { zoneLayer.changed(); zoneLabels.changed() })
 watch([radius, blur], () => { heat?.setRadius(radius.value); heat?.setBlur(blur.value); heatCanvasSource.changed() })
 defineExpose({ exportPng, searchExtent, locate, fit, fitOverlay, focusZone, focusPoint, viewport, resizeViewport })
 </script>
 
 <template>
+  <header class="map-heading">
+    <slot />
+    <div class="map-actions">
+      <button :disabled="registrationActive || !rows.some(row => row.parcel.geometry)" :aria-pressed="drawing"
+        @click="startDrawing"><UiIcon name="draw" />{{ drawing ? '取消圈选' : '自由圈选' }}</button>
+      <button @click="clearFocus(); fit()"><UiIcon name="fit" />全图</button>
+      <div v-if="hasRegisteredOverlay && !previewing" class="registered-overlay-actions">
+        <button :aria-pressed="showRegisteredOverlay" @click="emit('update:showRegisteredOverlay', !showRegisteredOverlay)">原控规图</button>
+        <input v-if="showRegisteredOverlay" :value="registeredOpacity" type="range" min="0" max="1" step=".05"
+          aria-label="原控规图透明度" :aria-valuetext="num(registeredOpacity * 100, 0) + '%'"
+          @input="emit('update:registeredOpacity', ($event.target as HTMLInputElement).valueAsNumber)" />
+      </div>
+    </div>
+  </header>
   <section class="map-section" aria-label="专题地图">
     <div ref="frame" class="map-frame">
       <div ref="target" class="map-viewport" :class="{ 'picking-landmark': aligning }" tabindex="0"
         aria-label="使用方向键平移地图，正负键缩放" @keydown.esc="cancelDrawing"
         @pointerdown.capture="clearHover(); focusForRegistration()" @wheel.capture="focusForRegistration" @pointerleave="clearHover" />
-      <div class="map-actions">
-        <button :disabled="registrationActive || !rows.some(row => row.parcel.geometry)" :aria-pressed="drawing"
-          @click="startDrawing">{{ drawing ? '取消圈选' : '自由圈选' }}</button>
-        <button @click="clearFocus(); fit()">全图</button>
-        <div v-if="hasRegisteredOverlay && !previewing" class="registered-overlay-actions">
-          <button :aria-pressed="showRegisteredOverlay" @click="emit('update:showRegisteredOverlay', !showRegisteredOverlay)">原控规图</button>
-          <input v-if="showRegisteredOverlay" :value="registeredOpacity" type="range" min="0" max="1" step=".05"
-            aria-label="原控规图透明度" :aria-valuetext="num(registeredOpacity * 100, 0) + '%'"
-            @input="emit('update:registeredOpacity', ($event.target as HTMLInputElement).valueAsNumber)" />
-        </div>
-      </div>
       <p v-if="tileWarning" class="tile-status notice error" role="status">瓦片加载失败，请检查底图定位设置。</p>
       <div v-if="aligning && registration" class="alignment-guide">
         <p role="status"><strong>第 {{ registration.pairs.length + 1 }}/{{ registration.pointLimit }} 组</strong>
@@ -931,7 +976,7 @@ defineExpose({ exportPng, searchExtent, locate, fit, fitOverlay, focusZone, focu
         <small>按相交面积分摊地块负荷</small>
       </div>
       <div v-if="selectionError" class="map-status notice error">{{ selectionError }}</div>
-      <div class="map-crs">{{ basemap.mode === 'offline' ? 'CGCS2000 离线格网' : '数据坐标 EPSG:4490' }}</div>
+      <div class="map-crs"><UiIcon name="stack" />{{ basemap.mode === 'offline' ? 'CGCS2000 离线格网' : '数据坐标 EPSG:4490' }}</div>
       <div v-if="mode === 'parcels'" class="penetration-legend" aria-label="地块直流渗透率图例">
         <strong>地块直流渗透率</strong>
         <ul>
@@ -948,7 +993,7 @@ defineExpose({ exportPng, searchExtent, locate, fit, fitOverlay, focusZone, focu
         <div v-if="hover.point" class="point-saving">推荐单点直流直供 · 年省 {{ num(hover.point.costs_by_perspective[perspective].saving_wan_yr) }} 万元</div>
       </div>
     </div>
-    <div v-if="mode !== 'parcels'" class="legend map-legend">
+    <div v-if="mode !== 'parcels'" class="legend map-legend" :class="{ 'tier-legend': mode === 'recommendation' }">
       <template v-if="mode === 'recommendation'">
         <span v-for="(tier, id) in tiers" :key="id"><i :style="{ background: tier.color }"></i>{{ id }} {{ tier.label }}</span>
         <span><i class="hatch"></i>±{{ num(grayFraction * 100) }}% 临界灰区</span>
@@ -957,9 +1002,10 @@ defineExpose({ exportPng, searchExtent, locate, fit, fitOverlay, focusZone, focu
         <span><i class="line-key"></i>中压混联干线</span>
       </template>
       <template v-else>
-        <span><i class="heat-key"></i>低 → 高 · 地块直流负荷 {{ num(rows.reduce((sum, row) => sum + (row.parcel.geometry ? row.parcel.dc_load_mw : 0), 0)) }} MW<span v-if="fallbackHeat"> · 兼容渲染</span></span>
+        <span>地块直流负荷 <strong>{{ num(rows.reduce((sum, row) => sum + (row.parcel.geometry ? row.parcel.dc_load_mw : 0), 0)) }} MW</strong><span v-if="fallbackHeat"> · 兼容渲染</span></span>
+        <span>低<i class="heat-key"></i>高</span>
         <details class="heat-adjust">
-          <summary>热力微调</summary>
+          <summary><UiIcon name="set" />热力微调<UiIcon name="down" /></summary>
           <div class="map-adjustments">
             <label>半径 {{ radius }} px <input v-model.number="radius" type="range" min="4" max="50" /></label>
             <label>模糊 {{ blur }} px <input v-model.number="blur" type="range" min="2" max="60" /></label>
@@ -993,7 +1039,7 @@ defineExpose({ exportPng, searchExtent, locate, fit, fitOverlay, focusZone, focu
   border-radius: 6px; background: #ffffffed; color: #203f56; box-shadow: 0 2px 10px #1839502b;
   font-size: .77rem; line-height: 1.4;
 }
-.penetration-legend { left: 10px; bottom: 38px; padding: 6px 8px; max-width: calc(100% - 20px); }
+.penetration-legend { left: 10px; bottom: 51px; padding: 6px 8px; max-width: calc(100% - 20px); }
 .penetration-legend ul {
   list-style: none; display: grid; grid-template-columns: repeat(2, max-content); gap: 3px 8px; padding: 0; margin: 4px 0 0;
 }

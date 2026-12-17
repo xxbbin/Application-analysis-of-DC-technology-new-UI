@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiIcon from './components/UiIcon.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, downloadBlob, downloadName } from './api'
 import { defaultBasemap } from './basemap'
@@ -50,11 +51,11 @@ const sensitivityLoading = ref(false)
 const slice = ref<{ axis: PhaseYAxis; value: number }>()
 const refresh = ref(0)
 const mapTabs = [
-  { key: 'recommendation', label: '推荐方案图' }, { key: 'heat', label: '直流负荷热力图' },
-  { key: 'parcels', label: '地块渗透率图' },
+  { key: 'recommendation', icon: 'map', label: '推荐方案图' }, { key: 'heat', icon: 'hot', label: '直流负荷热力图' },
+  { key: 'parcels', icon: 'grid', label: '地块渗透率图' },
 ] as const
 const resultTabs = [
-  { key: 'conclusion', label: '研判结论' }, { key: 'economy', label: '经济对比' }, { key: 'calculation', label: '计算明细' },
+  { key: 'conclusion', icon: 'doc', label: '研判结论' }, { key: 'economy', icon: 'chart', label: '经济对比' }, { key: 'calculation', icon: 'table', label: '计算明细' },
 ] as const
 const social = 'social_total_wan_yr'
 const utility = 'utility_with_rel_wan_yr'
@@ -225,8 +226,9 @@ async function selectZone(id: string) {
   await nextTick()
   mapView.value?.focusZone(id)
 }
+const scrollBehavior = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
 function revealResults() {
-  if (window.matchMedia('(max-width: 900px)').matches) results.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  if (window.matchMedia('(max-width: 900px)').matches) results.value?.scrollIntoView({ block: 'start', behavior: scrollBehavior() })
 }
 function inspectParcel(row: Allocation) {
   if (row.zoneId) zoneId.value = row.zoneId
@@ -245,7 +247,7 @@ async function inspectPoint(point: PointDCRecommendation, showDetails: boolean) 
     tab.value = 'conclusion'
     revealResults()
   } else if (window.matchMedia('(max-width: 900px)').matches) {
-    document.getElementById('map-panel')?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    document.getElementById('map-panel')?.scrollIntoView({ block: 'start', behavior: scrollBehavior() })
   }
 }
 function inspectEvolution(id: string, year: Horizon) {
@@ -294,18 +296,22 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
 </script>
 
 <template>
-  <header class="app-header">
+  <a class="skip-link" href="#workbench">跳到工作区</a>
+  <header class="app-header" :class="{ loaded: analysis }">
     <div class="identity">
-      <div class="app-mark" aria-hidden="true"><i></i><i></i><i></i></div>
+      <img class="app-mark" src="./mark.svg" width="42" height="43" alt="" />
       <div class="identity-text">
         <h1>区域交直流规划工作台</h1>
         <span class="project-badge" :title="analysis?.result.project_name || sourceLabel">{{ analysis?.result.project_name || '未加载项目' }}</span>
       </div>
     </div>
     <nav class="workflow" aria-label="规划工作流">
-      <button class="input-step" :disabled="!spec || !!statusText || showInput" @click="openInput">① 数据输入</button>
+      <button class="input-step" :disabled="!spec || !!statusText || showInput" @click="openInput">
+        <span class="step-number">1</span>数据输入
+      </button>
+      <UiIcon class="step-connector" name="right" />
       <div class="view-step">
-        <span class="step-label">② 研判视角</span>
+        <span class="step-label"><span class="step-number">2</span>研判视角</span>
         <div class="segments" aria-label="水平年">
           <button :aria-pressed="horizon === 'near'" @click="horizon = 'near'">近期 2026–30</button>
           <button :aria-pressed="horizon === 'far'" @click="horizon = 'far'">远期 2030–35</button>
@@ -317,8 +323,9 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
           </button>
         </div>
       </div>
+      <UiIcon class="step-connector" name="right" />
       <details ref="exportMenu" class="export-menu" @keydown.esc="exportMenu && (exportMenu.open = false)">
-        <summary>③ 导出成果 <span aria-hidden="true">▾</span></summary>
+        <summary><span class="step-number">3</span>导出成果<UiIcon name="down" /></summary>
         <div class="menu-items">
           <button :disabled="!analysis || !!statusText" @click="exportFile('geojson')">GeoJSON 地理成果</button>
           <button :disabled="!analysis || !!statusText" @click="exportFile('excel')">Excel 六表台账</button>
@@ -328,12 +335,12 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
       </details>
     </nav>
     <div class="header-actions">
-      <button :disabled="!spec" @click="showBasemap = true">底图定位</button>
+      <button :disabled="!spec" @click="showBasemap = true"><UiIcon name="pin" />底图定位</button>
       <button :disabled="!analysis || !!statusText" :aria-label="hasSettingsChanges ? '参数设置（已有调整）' : '参数设置'"
-        @click="error = ''; showSettings = true">参数设置<i v-if="hasSettingsChanges" class="settings-dot" aria-hidden="true"></i></button>
+        @click="error = ''; showSettings = true"><UiIcon name="set" />参数设置<i v-if="hasSettingsChanges" class="settings-dot" aria-hidden="true"></i></button>
     </div>
   </header>
-  <main class="workbench">
+  <main id="workbench" class="workbench" tabindex="-1">
     <div v-if="!showInput && !showSettings && (error || statusText)" class="work-feedback">
       <div v-if="error" class="notice error work-notice" role="alert">
         <span>{{ error }}</span>
@@ -350,11 +357,6 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
           @close="closeInput" @demo="loadDemo" @benchmark="loadManual()" @manual="loadManual" @platform="importPreview"
           @plan="importPlan" @overlay="previewOverlay = $event" @preview="dockPreview" @fit="fitPreview" />
         <section id="map-panel" class="panel work-area" aria-label="空间研判">
-          <header class="map-heading">
-            <nav class="workspace-tabs" aria-label="地图图层">
-              <button v-for="item in mapTabs" :key="item.key" :aria-pressed="mode === item.key" @click="mode = item.key">{{ item.label }}</button>
-            </nav>
-          </header>
           <MapWorkspace v-if="spec" ref="mapView" :period="period" :perspective="perspective" :mode="mode" :basemap="basemap"
             :registration-mode="registrationMode" v-model:show-registered-overlay="showRegisteredOverlay"
             v-model:registered-opacity="registeredOpacity" :has-registered-overlay="!!registeredOverlay" :registration="registration"
@@ -363,12 +365,18 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
             @registration-change="inputDialog?.applyRegistration($event)"
             @control-pick="inputDialog?.pickControl($event)" @control-drag="(index, key, value) => inputDialog?.dragControl(index, key, value)"
             @stop-picking="inputDialog?.stopPicking()"
-            @parcel="inspectParcel" @point="inspectPoint($event, true)" @zone="selectZone" @economy="selectTab('economy'); revealResults()" />
+            @parcel="inspectParcel" @point="inspectPoint($event, true)" @zone="selectZone" @economy="selectTab('economy'); revealResults()">
+            <nav class="workspace-tabs" aria-label="地图图层">
+              <button v-for="item in mapTabs" :key="item.key" :aria-pressed="mode === item.key" @click="mode = item.key">
+                <UiIcon :name="item.icon" />{{ item.label }}
+              </button>
+            </nav>
+          </MapWorkspace>
         </section>
       </div>
       <section ref="results" class="panel results-pane" aria-label="结论工作区">
         <nav class="workspace-tabs result-tabs" aria-label="结果视图">
-          <button v-for="item in resultTabs" :key="item.key" :aria-pressed="tab === item.key" @click="selectTab(item.key)">{{ item.label }}</button>
+          <button v-for="item in resultTabs" :key="item.key" :aria-pressed="tab === item.key" @click="selectTab(item.key)"><UiIcon :name="item.icon" />{{ item.label }}</button>
         </nav>
         <div ref="resultsScroll" class="results-scroll">
           <div v-if="analysis && period && spec" class="results-content">
@@ -390,15 +398,20 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
               :name="name" :plan="rankedSelection?.plan" @zone="selectZone" />
           </div>
           <p v-else-if="statusText" class="placeholder">{{ statusText }}</p>
-          <div v-else class="empty-workspace stack">
-            <h2>尚未导入研判数据</h2>
-            <p class="muted">可对接平台 GeoJSON、上传控规图（PDF / JPG / PNG / DXF）或手工录入片区，也可在数据输入内按需加载内置演示。</p>
-            <div class="row-actions">
-              <button class="primary" :disabled="!spec" @click="openInput">打开数据输入</button>
-            </div>
+          <div v-else class="empty-workspace" role="region" aria-label="尚未导入研判数据">
+            <img src="./grid-city.svg" width="220" height="174" alt="" />
+            <h2>导入数据，开始规划研判</h2>
+            <p>导入后自动计算近、远期方案，并对比经济性。</p>
+            <button class="primary" :disabled="!spec" @click="openInput"><UiIcon name="upload" />打开数据输入</button>
+            <p>想先熟悉流程？可在数据输入中加载横琴演示。</p>
+            <dl class="input-guide">
+              <dt><UiIcon name="db" />平台数据</dt><dd>上传或粘贴 GeoJSON / JSON</dd>
+              <dt><UiIcon name="file" />上传控规图</dt><dd>PDF、JPG、PNG 或 DXF</dd>
+              <dt><UiIcon name="table" />手工片区表</dt><dd>录入片区参数和跨区联络</dd>
+            </dl>
           </div>
         </div>
-        <footer class="results-context">{{ horizon === 'near' ? '近期 2026–2030' : '远期 2030–2035' }} · {{ perspectiveLabels[perspective] }}</footer>
+        <footer class="results-context"><UiIcon name="clock" />{{ horizon === 'near' ? '近期 2026–2030' : '远期 2030–2035' }}<span>{{ perspectiveLabels[perspective] }}</span></footer>
       </section>
     </div>
     <SettingsDrawer v-if="showSettings && spec && analysis" :spec="spec" :request="analysis.request"

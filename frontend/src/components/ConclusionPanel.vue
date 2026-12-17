@@ -1,4 +1,5 @@
 ﻿<script setup lang="ts">
+import UiIcon from './UiIcon.vue'
 import { computed, ref, watch } from 'vue'
 import { hybridModeLabel, num, pct, planModeLabel, recommendedPlan, summarizePoints, thresholdHint, tierColor, tierText } from '../presentation'
 import type { Evaluation, Horizon, Period, Perspective, PointDCRecommendation } from '../types'
@@ -39,12 +40,18 @@ watch(() => [props.period, props.perspective], () => { expanded.value = false })
 <template>
   <section class="stack conclusion-panel" aria-label="研判结论">
     <div class="overview-grid">
+      <div class="overview-title">
+        <span>全域研判结论</span><strong>{{ tierText(decision) }}</strong>
+        <svg viewBox="0 0 112 24" width="112" height="24" aria-hidden="true">
+          <path d="M 1 12H8C14 12 15 -6 22 12S30 12 37 12H47M61 2L55 23M72 8H109M72 17H80M87 17H95M102 17H109"
+            fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
+      </div>
       <div><span>规划总峰荷</span><strong>{{ num(period.total_load_mw) }} <small>MW</small></strong></div>
       <div><span>综合直流占比</span><strong>{{ pct(period.dc_penetration) }}</strong></div>
       <div><span>推荐方案总年费</span><strong>{{ num(network?.costs[perspective]) }} <small>万元/年</small></strong>
-        <span>{{ network?.point_dc_count ? '含 ' + network.point_dc_count + ' 处点状直供' : planModeLabel(network) }}</span>
       </div>
-      <div><span>全域研判结论</span><strong class="overview-tier" :style="{ color: tierColor(decision) }">{{ tierText(decision) }}</strong></div>
+      <span class="overview-note">{{ network?.point_dc_count ? '推荐方案含 ' + network.point_dc_count + ' 处点状直供' : planModeLabel(network) }}</span>
     </div>
     <EvolutionPanel :result="result" :perspective="perspective" :name="name" @inspect="(id, year) => emit('evolution', id, year)" />
     <section v-if="networkConflict || zoneConflicts.length" class="threshold-details stack">
@@ -70,13 +77,23 @@ watch(() => [props.period, props.perspective], () => { expanded.value = false })
       主网保持交流，建议在 {{ summary.count }} 处重点地块实施单点直流直供。
     </p>
     <section class="stack">
-      <div class="card-line"><h3>片区推荐</h3><small>{{ Object.keys(period.zones).length }} 个片区</small></div>
+      <div class="zone-heading">
+        <h3>片区推荐</h3><small>{{ Object.keys(period.zones).length }} 个片区</small>
+        <small v-if="Object.values(period.zones).some(row => row.zone.geometry || row.zone.parcels?.length)">
+          <UiIcon name="mouse" />选择片区定位地图
+        </small>
+      </div>
       <div class="zone-list">
-        <button v-for="(zone, id) in period.zones" :key="id" class="zone-card" :aria-pressed="zoneId === id" @click="emit('zone', id)">
-          <span class="card-line"><strong>{{ zone.zone.zone_name || id }}</strong>
+        <button v-for="(zone, id, index) in period.zones" :key="id" class="zone-card" :aria-pressed="zoneId === id" @click="emit('zone', id)">
+          <span class="card-line"><span class="zone-index">{{ String(index + 1).padStart(2, '0') }}</span>
+            <strong>{{ zone.zone.zone_name || id }}</strong>
             <span class="tier-pill" :style="{ '--tier': tierColor(zone.decisions[perspective]) }">{{ tierText(zone.decisions[perspective]) }}</span>
           </span>
-          <small>峰荷 {{ num(zone.zone.peak_load_mw) }} MW · 直流占比 {{ pct(zone.zone.dc_penetration) }} · 直供推荐 {{ counts[id] ?? 0 }} 处</small>
+          <span class="zone-metrics">
+            <span>峰荷 {{ num(zone.zone.peak_load_mw) }} MW</span>
+            <span>直流占比 {{ pct(zone.zone.dc_penetration) }}</span>
+            <span>直供推荐 {{ counts[id] ?? 0 }} 处</span>
+          </span>
           <span class="card-line"><span>{{ zone.decisions[perspective].hybrid_mode ? hybridModeLabel(zone.decisions[perspective].hybrid_mode) : name(zone.decisions[perspective].best_sequence_id) }}</span>
             <span v-if="zone.decisions[perspective].is_gray_zone" class="gray-chip"><i class="hatch"></i>临界灰区</span>
           </span>
@@ -87,6 +104,7 @@ watch(() => [props.period, props.perspective], () => { expanded.value = false })
       <summary class="point-details-summary">
         <strong>点状直流直供推荐</strong><span class="count-chip">{{ summary.count }} 处</span>
         <span class="point-details-saving">{{ summary.count > 0 ? '年省 ' + num(summary.saving, 2) + ' 万元/年' : '当前口径无推荐' }}</span>
+        <UiIcon name="down" />
       </summary>
       <p class="point-summary">共识别 <strong>{{ summary.count }}</strong> 处推荐单点 · 预计合计年省 <strong>{{ num(summary.saving, 3) }}</strong> 万元/年</p>
       <p v-if="userInvestment" class="point-tip">建议由用户红线内专变或综合能源项目投资，电网提供 10kV 交流接入。</p>
