@@ -25,22 +25,37 @@ def assess_tier(perspective, penetration, best_id, best_type, ac_cost, dc_cost, 
     conflict = tier is not None and ((penetration >= rules.experience_threshold) != (tier in ("T2", "T3")))
     if conflict:
         if tier in ("T0", "T1"):
-            if perspective != "social_total_wan_yr":
+            if dc_cost is not None and ac_cost is not None and ac_cost > 0:
+                diff = dc_cost - ac_cost
+                diff_pct = 100 * diff / ac_cost
+                message = (f"最优可行含直流方案比最优交流方案每年多花约 {diff:,.2f} 万元（高 {diff_pct:.1f}%）。"
+                           if diff > 1e-6 else "最优可行含直流方案与最优交流方案年费用基本持平，按规则优先交流。")
+            else:
+                message = "当前候选电压序列中，没有通过供电半径、压降等物理约束的含直流方案。"
+            reasons.append(DecisionReason(code="ac_economic_advantage", message=message))
+            if mix_penalty:
                 reasons.append(DecisionReason(
-                    code="grid_perspective", message="当前电网侧口径的费用比较排除了末端整流接口收益。",
+                    code="mixed_standard", message=f"若引入直流制式，需额外承担约 {mix_penalty:,.2f} 万元/年（用于专用备品备件、工具运维及跨区异质接口）。",
                 ))
             if link_km:
-                reasons.append(DecisionReason(code="spatial_trunk", message=f"候选直流子网的增量中压干线为 {link_km:.2f} km。"))
-            if mix_penalty:
-                reasons.append(DecisionReason(code="mixed_standard", message=f"候选方案的多标准费用为 {mix_penalty:.2f} 万元/年。"))
+                reasons.append(DecisionReason(code="spatial_trunk", message=f"若建中压直流子网，需新建约 {link_km:.2f} km 直流干线。"))
             if density is not None:
-                reasons.append(DecisionReason(code="load_density", message=f"当前负荷密度 {density:.2f} MW/km²，已计入站点、馈线定容和费用比较。"))
-            message = "可行含直流方案年费用高于或等于最优交流方案。" if dc_cost is not None else "当前候选中没有通过约束的含直流方案。"
-            reasons.append(DecisionReason(code="ac_economic_advantage", message=message))
+                reasons.append(DecisionReason(code="load_density", message=f"当前负荷密度 {density:.2f} MW/km²，综合站址、馈线定容与换流造价后交流更具优势。"))
+            if perspective != "social_total_wan_yr":
+                rectifier = kb.terminal_interface.ac_bus_dc_load_rectifier_wan_per_mw_yr
+                reasons.append(DecisionReason(
+                    code="grid_perspective", message=f"当前为电网侧口径，未计入用户侧省下的末端整流器费用（{rectifier:g} 万元/MW·年）及光储直流自消纳收益，因此对直流更严格。",
+                ))
         else:
+            if ac_cost is not None and dc_cost is not None and ac_cost > 0:
+                saving = ac_cost - dc_cost
+                saving_pct = 100 * saving / ac_cost
+                message = f"按当前口径精细核算，含直流方案比最优交流方案年省约 {saving:,.2f} 万元（低 {saving_pct:.1f}%）。"
+            else:
+                message = "当前口径下含直流方案通过约束且在年费用比较中胜出。"
+            reasons.append(DecisionReason(code="dc_economic_advantage", message=message))
             if hybrid_mode:
-                reasons.append(DecisionReason(code="dc_core", message="局域高直核的用电结构和几何集聚支持中压直流分供。"))
-            reasons.append(DecisionReason(code="dc_economic_advantage", message="当前口径下含直流方案通过约束且在年费用比较中胜出。"))
+                reasons.append(DecisionReason(code="dc_core", message="片区内存在集中连片的高直流负荷核心区，适合单独拉中压直流干线分供，其余区域仍走交流。"))
     return TierDecision(
         tier=tier, perspective=perspective, best_sequence_id=best_id, hybrid_mode=hybrid_mode,
         is_gray_zone=gray, dc_advantage_pct=advantage, industry_threshold_conflict=conflict, reasons=reasons,
@@ -65,11 +80,15 @@ def judge_zone(zone, candidates, perspective, kb, point_dc_recommendations=()):
                        if (comparison := point.costs_by_perspective[perspective]).recommended]
         if recommended:
             saving = fsum(point.saving_wan_yr for point in recommended)
-            decision.reasons.append(DecisionReason(
-                code="point_dc", message=f"主网维持交流，建议在 {len(recommended)} 处高直重点地块实施点状直流直供"
-                f"（合计年省 {saving:.2f} 万元）。",
-            ))
+            decision.reasons.append(point_dc_reason(len(recommended), saving))
     return decision
+
+
+def point_dc_reason(count, saving):
+    return DecisionReason(
+        code="point_dc", message=f"主网维持交流，建议优先在 {count} 处高直流占比重点地块实施点状直流直供"
+        f"（预计合计年省 {saving:,.2f} 万元/年）。",
+    )
 
 
 def best_candidate(candidates, perspective):

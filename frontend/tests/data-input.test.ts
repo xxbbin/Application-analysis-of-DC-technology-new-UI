@@ -2,6 +2,7 @@ import { createApp, nextTick } from 'vue'
 import { expect, it, vi } from 'vitest'
 import { api } from '../src/api'
 import { defaultBasemap } from '../src/basemap'
+import BasemapDialog from '../src/components/BasemapDialog.vue'
 import DataInputDialog from '../src/components/DataInputDialog.vue'
 import type { Spec } from '../src/types'
 
@@ -13,7 +14,7 @@ it('数据输入中的算例和取消按钮不提交已粘贴的平台数据', a
   const platform = vi.spyOn(api, 'platform').mockRejectedValue(new Error('请检查地块'))
   const onDemo = vi.fn(), onBenchmark = vi.fn(), onClose = vi.fn()
   const app = createApp(DataInputDialog, {
-    spec: {} as Spec, registrationMode: 'free-transform', basemap: defaultBasemap,
+    spec: {} as Spec, registrationMode: 'uniform', basemap: defaultBasemap,
     busy: false, error: '', getViewport: () => undefined, onDemo, onBenchmark, onClose,
   })
   try {
@@ -38,6 +39,27 @@ it('数据输入中的算例和取消按钮不提交已粘贴的平台数据', a
     app.unmount()
     host.remove()
     platform.mockRestore()
+    HTMLDialogElement.prototype.showModal = original
+  }
+})
+
+it('应用底图后保留弹窗并显示成功提示，取消时关闭', async () => {
+  const host = document.createElement('div')
+  const original = HTMLDialogElement.prototype.showModal
+  HTMLDialogElement.prototype.showModal = vi.fn()
+  const onClose = vi.fn(), onApply = vi.fn()
+  const app = createApp(BasemapDialog, { config: defaultBasemap, onClose, onApply })
+  try {
+    app.mount(host)
+    host.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await nextTick()
+    expect(onApply).toHaveBeenCalledWith(defaultBasemap)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('底图已应用，可继续检索定位或关闭弹窗。')
+    host.querySelector('dialog')!.dispatchEvent(new Event('cancel'))
+    expect(onClose).toHaveBeenCalledOnce()
+  } finally {
+    app.unmount()
     HTMLDialogElement.prototype.showModal = original
   }
 })

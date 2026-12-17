@@ -367,6 +367,24 @@ class M1CoreTests(unittest.TestCase):
         self.assertGreater(large.hybrid_split.p_dc_sub_mw, 150)
         self.assertEqual(large.hybrid_split.p_110_total, large.upstream_load_mw)
 
+    def test_threshold_conflict_reasons(self):
+        ac = assess_tier(UTILITY, .3, "example", "AC", 10000, 11234, self.kb,
+                         density=8, link_km=3, mix_penalty=45)
+        self.assertTrue(ac.industry_threshold_conflict)
+        self.assertEqual([r.code for r in ac.reasons], [
+            "ac_economic_advantage", "mixed_standard", "spatial_trunk", "load_density", "grid_perspective",
+        ])
+        self.assertEqual(ac.reasons[0].message, "最优可行含直流方案比最优交流方案每年多花约 1,234.00 万元（高 12.3%）。")
+        self.assertIn("用户侧省下的末端整流器费用", ac.reasons[-1].message)
+        for cost, text in [(100, "基本持平"), (None, "供电半径、压降")]:
+            case = assess_tier(SOCIAL, .4, "example", "AC", 100, cost, self.kb)
+            self.assertIn(text, case.reasons[0].message)
+        dc = assess_tier(SOCIAL, .29, HYBRID, "HYBRID", 200, 180, self.kb, hybrid_mode="shared_110kv")
+        self.assertTrue(dc.industry_threshold_conflict)
+        self.assertEqual([r.code for r in dc.reasons], ["dc_economic_advantage", "dc_core"])
+        self.assertIn("年省约 20.00 万元（低 10.0%）", dc.reasons[0].message)
+        self.assertIn("集中连片", dc.reasons[1].message)
+
     def test_point_dc_2mw_economics_thresholds_and_breakeven(self):
         request = test_request(coincidence_factor=.6)
         inputs = [
@@ -469,6 +487,11 @@ class M1CoreTests(unittest.TestCase):
                 self.assertEqual(combined.mix_penalty, ac.mix_penalty)
                 points = [p for p in horizon.point_dc_recommendations if p.costs_by_perspective[SOCIAL].recommended]
                 self.assertEqual(combined.point_dc_count, len(points))
+                decision = horizon.decisions[SOCIAL]
+                self.assertTrue(decision.industry_threshold_conflict)
+                self.assertEqual(decision.reasons[-1].code, "point_dc")
+                self.assertIn(f"优先在 {len(points)} 处", decision.reasons[-1].message)
+                self.assertIn(f"预计合计年省 {combined.point_dc_saving_wan_yr:,.2f} 万元/年", decision.reasons[-1].message)
                 self.assertGreater(len(points), 0)
                 for point in horizon.point_dc_recommendations:
                     self.assertAlmostEqual(fsum(getattr(point, f"delta_{key}") for key in components),

@@ -106,6 +106,8 @@ export function parityReduction(current: number, parity: number | null | undefin
 export function recommendedPlan(period: Period, perspective: Perspective) {
   return planRanking(period, perspective)[0]?.plan ?? null
 }
+const hasDc = (plan: NetworkPlan) => Object.values(plan.zone_sequence_map ?? {}).some(id => !id.startsWith('AC_'))
+
 export function planRanking(period: Period, perspective: Perspective) {
   const partitioned = period.best_partitioned[perspective]
   const combined = period.point_dc_combined_plan?.[perspective]
@@ -113,7 +115,6 @@ export function planRanking(period: Period, perspective: Perspective) {
   const rows = unified.map(plan => ({ id: 'unified:' + plan.sequence_id, plan }))
   if (partitioned) rows.push({ id: 'partitioned', plan: partitioned })
   if (combined) rows.push({ id: 'point-dc', plan: combined })
-  const hasDc = (plan: NetworkPlan) => Object.values(plan.zone_sequence_map).some(id => !id.startsWith('AC_'))
   return rows.sort((left, right) => left.plan.costs[perspective] - right.plan.costs[perspective]
     || Number(hasDc(left.plan)) - Number(hasDc(right.plan)))
 }
@@ -125,7 +126,8 @@ export function planTitle(plan: NetworkPlan, name: (id: string | null) => string
 export function planModeLabel(plan: NetworkPlan | null) {
   if (!plan) return '无可行方案'
   if (plan.sequence_id === 'AC_WITH_POINT_DC') return '交流主网 + 点状直供'
-  return plan.sequence_id ? '全域统一' : '分区差异化'
+  if (plan.sequence_id) return '全域统一'
+  return hasDc(plan) ? '分区差异化（含直流）' : '分区差异化（纯交流）'
 }
 
 export function ledgerRows(costs: Costs, perspective: Perspective, plan?: NetworkPlan) {

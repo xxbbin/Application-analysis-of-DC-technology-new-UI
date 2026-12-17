@@ -1,8 +1,9 @@
 ﻿<script setup lang="ts">
 import UiIcon from './UiIcon.vue'
 import { computed, ref, watch } from 'vue'
-import { hybridModeLabel, num, pct, planModeLabel, recommendedPlan, summarizePoints, thresholdHint, tierColor, tierText } from '../presentation'
+import { hybridModeLabel, num, pct, planModeLabel, recommendedPlan, summarizePoints, tierColor, tierText } from '../presentation'
 import type { Evaluation, Horizon, Period, Perspective, PointDCRecommendation } from '../types'
+import ConflictCard from './ConflictCard.vue'
 import EvolutionPanel from './EvolutionPanel.vue'
 
 const props = defineProps<{
@@ -25,14 +26,21 @@ const counts = computed(() => {
 })
 const decision = computed(() => props.period.decisions[props.perspective])
 const network = computed(() => recommendedPlan(props.period, props.perspective))
-const networkConflict = computed(() => thresholdHint(decision.value))
+const networkConflict = computed(() => decision.value?.industry_threshold_conflict
+  ? { id: null, label: '全域', penetration: props.period.dc_penetration, decision: decision.value } : null)
 const zoneConflicts = computed(() => Object.entries(props.period.zones).flatMap(([id, zone]) => {
-  const message = thresholdHint(zone.decisions[props.perspective])
+  const decision = zone.decisions[props.perspective]
+  if (!decision?.industry_threshold_conflict) return []
   const name = zone.zone.zone_name || id
-  return message ? [{ id, label: name.startsWith('供电片区') ? name : '供电片区 ' + name, message }] : []
+  return [{ id, label: name.startsWith('供电片区') ? name : '供电片区 ' + name, penetration: zone.zone.dc_penetration, decision }]
 }))
 const selectedConflict = computed(() => zoneConflicts.value.find(row => row.id === props.zoneId))
 const otherConflicts = computed(() => zoneConflicts.value.filter(row => row.id !== props.zoneId))
+const remaining = computed(() => networkConflict.value ? [networkConflict.value, ...otherConflicts.value] : otherConflicts.value)
+function conflictScope(count: number, extra = false) {
+  const zones = count ? (extra ? '另外 ' : '') + count + ' 个片区' : ''
+  return (networkConflict.value ? (count ? (extra ? '全域及' : '全域及 ') : '全域') : '') + zones
+}
 const visiblePoints = computed(() => expanded.value ? summary.value.points : summary.value.points.slice(0, 10))
 watch(() => [props.period, props.perspective], () => { expanded.value = false })
 </script>
@@ -54,25 +62,22 @@ watch(() => [props.period, props.perspective], () => { expanded.value = false })
       <span class="overview-note">{{ network?.point_dc_count ? '推荐方案含 ' + network.point_dc_count + ' 处点状直供' : planModeLabel(network) }}</span>
     </div>
     <EvolutionPanel :result="result" :perspective="perspective" :name="name" @inspect="(id, year) => emit('evolution', id, year)" />
-    <section v-if="networkConflict || zoneConflicts.length" class="threshold-details stack">
-      <h3>{{ pct(threshold, 0) }} 经验门槛冲突说明</h3>
-      <ul v-if="networkConflict || selectedConflict" class="threshold-list">
-        <li v-if="networkConflict"><span class="threshold-badge">全域</span>{{ networkConflict }}</li>
-        <li v-if="selectedConflict">
-          <button type="button" class="threshold-badge" @click="emit('zone', selectedConflict.id)">{{ selectedConflict.label }}</button>
-          {{ selectedConflict.message }}
-        </li>
-      </ul>
-      <details v-if="otherConflicts.length">
-        <summary>查看其余 {{ otherConflicts.length }} 个片区说明</summary>
-        <ul class="threshold-list">
-          <li v-for="row in otherConflicts" :key="row.id">
-            <button type="button" class="threshold-badge" @click="emit('zone', row.id)">{{ row.label }}</button>
-            {{ row.message }}
-          </li>
-        </ul>
+    <details v-if="networkConflict || zoneConflicts.length" class="threshold-details">
+      <summary>
+        <strong>{{ pct(threshold, 0) }} 经验门槛冲突说明</strong>
+        <span>{{ conflictScope(zoneConflicts.length) }}与经验值不同</span>
+        <UiIcon name="down" />
+      </summary>
+      <p>什么是 {{ pct(threshold, 0) }} 经验门槛？按行业传统经验，直流负荷占比达到 {{ pct(threshold, 0) }} 及以上时，通常优先考虑中压直流/混联（T2）或全直流（T3）；低于 {{ pct(threshold, 0) }} 时通常优先交流主网（T0/T1）。出现本提示仅表示精细核算结果与传统经验不同，并非计算出错，请以本次经济核算为准。</p>
+      <ConflictCard v-if="selectedConflict" :row="selectedConflict" :threshold="threshold" :perspective="perspective"
+        @zone="emit('zone', $event)" />
+      <p v-else>当前选中片区与经验值一致，无冲突。</p>
+      <details v-if="remaining.length">
+        <summary>查看{{ conflictScope(otherConflicts.length, true) }}说明<UiIcon name="down" /></summary>
+        <ConflictCard v-for="row in remaining" :key="row.id ?? 0" :row="row" :threshold="threshold"
+          :perspective="perspective" @zone="emit('zone', $event)" />
       </details>
-    </section>
+    </details>
     <p v-if="summary.count && (decision?.tier === 'T0' || decision?.tier === 'T1')" class="point-tip">
       主网保持交流，建议在 {{ summary.count }} 处重点地块实施单点直流直供。
     </p>

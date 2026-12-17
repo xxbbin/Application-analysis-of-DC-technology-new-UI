@@ -19,6 +19,8 @@ function apply() {
   try {
     createBasemap(draft.value)
     emit('apply', { ...draft.value })
+    error.value = false
+    info.value = '底图已应用，可继续检索定位或关闭弹窗。'
   } catch (e) {
     error.value = true
     info.value = (e as Error).message

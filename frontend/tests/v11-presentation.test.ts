@@ -111,6 +111,16 @@ it('参数抽屉支持预设切换，并锁定最后一项候选序列', async (
   const app = createApp(SettingsDrawer, { request: {}, spec, pending: false, error: '', onApply: apply })
   try {
     app.mount(host)
+    const hints = [...host.querySelectorAll('.settings-grid .field-hint')]
+    expect(hints).toHaveLength(10)
+    expect(hints.map(hint => hint.textContent)).toEqual([
+      '调整模型推算的直流占比（保守 0.8× / 乐观 1.2×），不含人工覆写。',
+      '地块未提供具体负荷时的兜底指标。', '选择是否按同片区均值补算待定备用地负荷。',
+      '选存量改造将计入过渡设备与残值摊销。', '就地直流消纳省下的损耗与逆变器差，仅全社会口径生效。',
+      '直流换流及开关设备造价倍率，不影响交流设备。', '地块负荷求和转片区峰荷的折扣，不改直流占比。',
+      '用于折算站损、网损及光储自消纳降损收益。', '初投资折算年费的利率；越高对直流换流器越不利。',
+      '将公建商业部分空调负荷转移至同片区最近冷站。',
+    ])
     const presets = [...host.querySelectorAll<HTMLButtonElement>('.sequence-settings button')]
     const checkboxes = [...host.querySelectorAll<HTMLInputElement>('.sequence-settings input')]
     expect(checkboxes).toHaveLength(6)
@@ -182,4 +192,45 @@ it('启动时只读取参数，算例可从数据输入中按需加载', () => {
   const input = readFileSync(join(root, 'components', 'DataInputDialog.vue'), 'utf8')
   expect(input).toContain('加载横琴演示')
   expect(input).toContain('加载三片区基准算例')
+})
+
+it.each(['east', 'south'])('经验门槛说明默认两级折叠，优先展示选中片区 %s', zoneId => {
+  const zone = (name: string, penetration: number, tier: string, conflict = true) => ({
+    zone: { zone_name: name, dc_penetration: penetration },
+    decisions: { [social]: { tier, industry_threshold_conflict: conflict,
+      reasons: [{ code: tier === 'T1' ? 'ac_economic_advantage' : 'dc_economic_advantage', message: '费用说明' }] } },
+  })
+  const east = zone('东', .4, 'T1')
+  const period = { zones: { east, west: zone('西', .2, 'T2'), south: zone('南', .1, 'T0', false) },
+    decisions: east.decisions, dc_penetration: .35, best_partitioned: {}, unified_rankings: [],
+    point_dc_recommendations: [] } as unknown as Period
+  const host = document.createElement('div')
+  const onZone = vi.fn()
+  const app = createApp(ConclusionPanel, { period, result: { near: period, far: period } as Evaluation,
+    perspective: social, zoneId, threshold: .3, name: () => '', importInfo: '', onZone })
+  app.mount(host)
+  try {
+    const outer = host.querySelector<HTMLDetailsElement>('.threshold-details')!
+    const inner = outer.querySelector('details')!
+    expect(outer.open).toBe(false)
+    expect(inner.open).toBe(false)
+    expect(outer.querySelector('summary')?.textContent).toContain('全域及 2 个片区与经验值不同')
+    expect(outer.querySelector(':scope > p')?.textContent).toContain('什么是 30% 经验门槛')
+    const current = outer.querySelector(':scope > .threshold-card')
+    if (zoneId === 'east') {
+      expect(current?.textContent).toContain('≥ 30%')
+      expect(current?.textContent).toContain('保留交流主网更省钱')
+      expect(current?.querySelector('strong')?.textContent).toContain('费用差距')
+      current?.querySelector('button')!.click()
+      expect(onZone).toHaveBeenCalledWith('east')
+    } else {
+      expect(current).toBeNull()
+      expect(outer.textContent).toContain('当前选中片区与经验值一致，无冲突。')
+    }
+    const badges = [...inner.querySelectorAll('.threshold-badge')].map(b => b.textContent)
+    expect(badges).toEqual(zoneId === 'east' ? ['全域', '供电片区 西'] : ['全域', '供电片区 东', '供电片区 西'])
+    expect(inner.querySelector('summary')?.textContent).toContain(zoneId === 'east' ? '查看全域及另外 1 个片区说明' : '查看全域及另外 2 个片区说明')
+    expect(inner.textContent).toContain('低于 30% 经验线')
+    expect(inner.textContent).toContain('含直流方案更省钱')
+  } finally { app.unmount() }
 })

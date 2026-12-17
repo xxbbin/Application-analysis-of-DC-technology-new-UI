@@ -1,4 +1,4 @@
-import { createApp, nextTick } from 'vue'
+import { createApp, h, nextTick, ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { api } from '../src/api'
 import PlanImport from '../src/components/PlanImport.vue'
@@ -19,7 +19,7 @@ describe('栅格控规图导入', () => {
     const onOverlay = vi.fn<(overlay: Overlay) => void>()
     const app = createApp(PlanImport, {
       spec: { plan_defaults: { anchor, opacity: .55 }, landuses: {} } as Spec,
-      docked: false, registrationMode: 'free-transform', onDock, onOverlay,
+      docked: false, registrationMode: 'uniform', onDock, onOverlay,
       getViewport: () => ({ center, widthMetres: 1000 }), basemap: { mode: 'offline', tk: 'configured' },
     })
     app.mount(host)
@@ -46,23 +46,42 @@ describe('栅格控规图导入', () => {
       legend: [], legend_stats: { classified: 0, total: 0 }, warnings: [], preview_base64: 'AA==',
     })
     const host = document.createElement('div')
-    const app = createApp(PlanImport, {
+    const mode = ref<'uniform' | 'free-transform'>('free-transform')
+    const app = createApp(() => h(PlanImport, {
       spec: { plan_defaults: { anchor, opacity: .55 }, landuses: {} } as Spec,
-      docked: true, registrationMode: 'free-transform',
+      docked: true, registrationMode: mode.value, 'onUpdate:registrationMode': value => { mode.value = value },
       getViewport: () => undefined, basemap: { mode: 'proxy', tk: 'configured' },
-    })
+    }))
     app.mount(host)
     try {
       const input = host.querySelector<HTMLInputElement>('input[type=file]')!
       Object.defineProperty(input, 'files', { value: [new File(['fixture'], 'plan.png')] })
       input.dispatchEvent(new Event('change'))
-      await vi.waitFor(() => expect(host.textContent).toContain('开始采点 (0/4)'))
-      expect(host.textContent).not.toMatch(/0\/6|开始道路骨架匹配|上传参考路网/)
+      await vi.waitFor(() => expect(host.textContent).toContain('自由变形'))
+      expect(host.textContent).not.toMatch(/开始采点|撤销上一点|清空点位|开始道路骨架匹配|拖动底图|手工颜色规则/)
+      expect(host.querySelector('.registration-methods [aria-pressed="true"]')).toBeNull()
+      expect(host.querySelectorAll('.d-pad button')).toHaveLength(4)
+      expect(host.querySelector('.d-pad span[aria-hidden="true"]')).toBeTruthy()
+      expect([...host.querySelectorAll('.adjust-transform button')].map(b => b.textContent))
+        .toEqual(['缩小', '放大', '左旋 0.5°', '右旋 0.5°'])
+      const toggle = host.querySelector<HTMLButtonElement>('[aria-label="地图操作"] button')!
+      expect(mode.value).toBe('uniform')
+      toggle.click()
+      await nextTick()
+      expect(mode.value).toBe('free-transform')
+      expect(toggle.getAttribute('aria-pressed')).toBe('true')
+      toggle.click()
+      await nextTick()
+      expect(mode.value).toBe('uniform')
       const select = async (label: string) => {
         Array.from(host.querySelectorAll<HTMLButtonElement>('.registration-methods button'))
           .find(button => button.textContent === label)!.click()
         await nextTick()
       }
+      await select('4 控制点')
+      expect(host.textContent).toContain('开始采点 (0/4)')
+      await select('4 控制点')
+      expect(host.textContent).not.toMatch(/开始采点|撤销上一点|清空点位/)
       await select('6 控制点')
       expect(host.textContent).toContain('开始采点 (0/6)')
       expect(host.textContent).not.toMatch(/0\/4|开始道路骨架匹配|上传参考路网/)

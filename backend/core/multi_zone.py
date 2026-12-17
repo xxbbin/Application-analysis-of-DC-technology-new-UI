@@ -15,7 +15,7 @@ from shapely import union_all
 
 from .finance import capital_recovery_factor, energy_cost_wan
 from .hybrid_solver import hybrid_geometry_candidates
-from .judge import assess_tier
+from .judge import assess_tier, point_dc_reason
 from .projection import LocalProjection, minimum_spanning_edges
 from .schemas import (
     AnnualCostComponents, EvaluationResult, FormulaTraceItem, HYBRID, InterZoneLinkResult,
@@ -617,6 +617,11 @@ def evaluate_horizon(request, horizon, kb=None):
             getattr(dc.costs, perspective) if dc else None, kb, hybrid_mode=next(iter(modes)) if len(modes) == 1 else None,
             density=demand / area if area else None, mix_penalty=dc.mix_penalty.total_wan_yr if dc else 0,
         )
+        decision = decisions[perspective]
+        combined = point_dc_combined[perspective]
+        if (decision.industry_threshold_conflict and decision.tier in ("T0", "T1")
+                and combined and combined.point_dc_count > 0):
+            decision.reasons.append(point_dc_reason(combined.point_dc_count, combined.point_dc_saving_wan_yr))
     points = sorted(
         (point for result in zone_results.values() for point in result.point_dc_recommendations),
         key=lambda point: (-point.costs_by_perspective[request.perspective].saving_wan_yr, point.zone_id, point.parcel_id),

@@ -19,7 +19,8 @@ const registration = ref<Registration>({ opacity: props.spec.plan_defaults.opaci
 const overrides = ref<Record<string, string>>({})
 let initialPosition: Registration | undefined
 let controlBase: Registration | undefined
-const method = ref<RegistrationMethod>('control-4')
+const method = ref<RegistrationMethod | null>(null)
+const controlMethod = computed(() => method.value === 'control-4' || method.value === 'control-6')
 const pairs = ref<ControlPoint[]>([])
 const pendingPixel = ref<XY>()
 const picking = ref(false)
@@ -29,7 +30,6 @@ const match = ref<SkeletonMatch>()
 const showSkeleton = ref(true)
 let beforeMatch: Registration | undefined
 const epsg = ref<number>()
-const manualColors = ref<{ color: string; code: string; tolerance: number }[]>([])
 const vision = ref<Vision>({ base_url: '', model: '', api_key: stored(key) })
 const error = ref('')
 const message = ref('')
@@ -53,7 +53,7 @@ const overlay = computed(() => {
 })
 watch(overlay, value => emit('overlay', value))
 const registrationPreview = computed<RegistrationPreview | null>(() => props.docked && overlay.value && !isDxf.value && !busy.value
-  ? { current: registration.value, pairs: method.value === 'skeleton' ? [] : pairs.value, pendingPixel: pendingPixel.value,
+  ? { current: registration.value, pairs: controlMethod.value ? pairs.value : [], pendingPixel: pendingPixel.value,
       picking: picking.value, pointLimit: pointLimit.value,
       skeleton: method.value === 'skeleton' && showSkeleton.value ? match.value : undefined } : null)
 watch(registrationPreview, value => emit('registration', value))
@@ -71,7 +71,7 @@ function applyRegistration(position: Registration, fromControl = false) {
     if (!fromControl) {
       match.value = undefined
       beforeMatch = undefined
-      if (position.control_points && position.control_points.length === pointLimit.value) pairs.value = position.control_points
+      if (controlMethod.value && position.control_points && position.control_points.length === pointLimit.value) pairs.value = position.control_points
       else { pairs.value = []; controlBase = undefined }
     }
     error.value = ''
@@ -85,17 +85,16 @@ function applyRegistration(position: Registration, fromControl = false) {
 function resetPosition() {
   if (!initialPosition) return
   stopPicking()
-  emit('update:registrationMode', 'free-transform')
+  emit('update:registrationMode', 'uniform')
   applyRegistration(initialPosition)
   emit('fit')
 }
 
 function selectMethod(value: RegistrationMethod) {
-  if (method.value === value) return
   stopPicking()
-  method.value = value
+  method.value = method.value === value ? null : value
   const active = registration.value.control_points
-  pairs.value = value !== 'skeleton' && active?.length === pointLimit.value ? active : []
+  pairs.value = controlMethod.value && active?.length === pointLimit.value ? active : []
   error.value = ''
 }
 function stopPicking() {
@@ -252,7 +251,7 @@ async function loadPreview() {
       if (!placed) throw new Error('无法将图纸放置在当前地图范围。')
       initialPosition = { corners: placed.corners, opacity: position.opacity, transform_mode: 'affine' }
       applyRegistration(initialPosition)
-      emit('update:registrationMode', 'free-transform')
+      emit('update:registrationMode', 'uniform')
       if (!props.docked) emit('dock', false)
     }
   } catch (e) { error.value = (e as Error).message }
@@ -260,6 +259,7 @@ async function loadPreview() {
 }
 function selectFile(event: Event) {
   file.value = (event.target as HTMLInputElement).files?.[0]
+  method.value = null
   preview.value = undefined
   initialPosition = undefined
   controlBase = undefined
@@ -282,10 +282,6 @@ async function analyze(useLlm: boolean) {
     const options = isDxf.value ? dxfOptions() : {
       registration: registration.value,
       overrides: Object.fromEntries(Object.entries(overrides.value).filter(([, code]) => code)),
-      color_rules: manualColors.value.map(rule => ({
-        rgb: [1, 3, 5].map(index => Number.parseInt(rule.color.slice(index, index + 2), 16)),
-        land_code: rule.code, tolerance: rule.tolerance,
-      })),
     }
     const result = await api.analyze(mode, file.value, options, useLlm ? vision.value : undefined)
     emit('ready', result)
@@ -314,9 +310,7 @@ const sources: Record<string, string> = {
       <div v-if="docked && overlay && !isDxf" class="registration-actions">
         <div class="row-actions" role="group" aria-label="地图操作">
           <button type="button" :aria-pressed="registrationMode === 'free-transform'" :disabled="busy"
-            @click="stopPicking(); emit('update:registrationMode', 'free-transform')">自由拖放 / 旋转</button>
-          <button type="button" :aria-pressed="registrationMode === 'map'" :disabled="busy"
-            @click="stopPicking(); emit('update:registrationMode', 'map')">拖动底图</button>
+            @click="stopPicking(); emit('update:registrationMode', registrationMode === 'free-transform' ? 'uniform' : 'free-transform')">自由变形</button>
           <button type="button" :disabled="busy" @click="resetPosition">重置位置</button>
         </div>
         <div class="registration-opacity">
@@ -324,16 +318,23 @@ const sources: Record<string, string> = {
             <input v-model.number="registration.opacity" type="range" min="0" max="1" step=".05" /></label>
           <button type="button" @click="emit('fit')">定位图纸</button>
         </div>
-        <div class="row-actions" role="group" aria-label="图纸位置微调">
-          <button v-for="item in adjustments" :key="item.text" type="button" :aria-label="item.label"
-            :title="item.label" :disabled="busy || picking"
-            @click="clickAdjust(item, $event)">{{ item.text }}</button>
+        <div class="adjustments" role="group" aria-label="图纸位置微调">
+          <div class="d-pad">
+            <button v-for="item in adjustments.slice(0, 4)" :key="item.text" type="button" :aria-label="item.label"
+              :title="item.label" :disabled="busy || picking" @click="clickAdjust(item, $event)">{{ item.text }}</button>
+            <span aria-hidden="true"></span>
+          </div>
+          <div class="adjust-transform">
+            <button v-for="item in adjustments.slice(4)" :key="item.text" type="button" :aria-label="item.label"
+              :title="item.label" :disabled="busy || picking" @click="clickAdjust(item, $event)">{{ item.text }}</button>
+          </div>
         </div>
+        <small class="muted">点按微移，按住 Shift 每次 5 m；图外 / 空格+左键 / 中键拖底图</small>
         <div class="row-actions registration-methods" role="group" aria-label="图纸配准方法">
           <button v-for="item in methods" :key="item.id" type="button" :aria-pressed="method === item.id"
             :disabled="busy" @click="selectMethod(item.id)">{{ item.label }}</button>
         </div>
-        <div v-if="method !== 'skeleton'" class="stack" :key="method">
+        <div v-if="method === 'control-4' || method === 'control-6'" class="stack" :key="method">
           <div class="row-actions">
             <button v-if="pairs.length < pointLimit" type="button" :disabled="busy" :aria-pressed="picking"
               @click="togglePicking">{{ picking ? '退出采点' : pairs.length ? '继续采点' : '开始采点' }} ({{ pairs.length }}/{{ pointLimit }})</button>
@@ -345,7 +346,7 @@ const sources: Record<string, string> = {
             {{ num(overlay.mapping.rmseMetres, 1) }} m
           </p>
         </div>
-        <div v-else class="stack">
+        <div v-else-if="method === 'skeleton'" class="stack">
           <p class="muted">先在地图上将图纸大致拖放到目标片区附近，再点击自动匹配。</p>
           <span v-if="tiandituKey && !reference" class="count-chip">当前天地图矢量底图</span>
           <p v-if="!matchReady" class="muted">请先在「底图定位」配置天地图密钥，或上传参考路网 GeoJSON。</p>
@@ -372,16 +373,6 @@ const sources: Record<string, string> = {
         <label>坐标系 EPSG<input v-model.number="epsg" type="number" min="1" step="1" placeholder="自动 / 本地米制" /></label>
         <button type="button" :disabled="busy" @click="loadPreview">重新预检</button>
       </div>
-      <details v-if="preview && !isDxf" class="inner-details">
-        <summary>手工颜色规则</summary>
-        <div v-for="(rule, index) in manualColors" :key="index" class="color-rule">
-          <label>颜色<input v-model="rule.color" type="color" /></label>
-          <label>用地编码<input v-model.trim="rule.code" list="landuse-options" required /></label>
-          <label>色差容限<input v-model.number="rule.tolerance" type="number" min=".1" max="100" step="any" required /></label>
-          <button type="button" @click="manualColors.splice(index, 1)">删除</button>
-        </div>
-        <button type="button" @click="manualColors.push({ color: '#aabbcc', code: '', tolerance: 10 })">添加颜色规则</button>
-      </details>
       <div v-if="preview" class="stack">
         <div v-if="!docked || isDxf" class="inline-form">
           <label v-if="isDxf">配准透明度 {{ num(registration.opacity * 100, 0) }}%
@@ -434,4 +425,14 @@ const sources: Record<string, string> = {
 .registration-actions .row-actions { justify-content: flex-start; gap: 5px; }
 .registration-actions button { min-height: 28px; padding: 3px 7px; font-size: .78rem; }
 .registration-actions button[aria-pressed="true"] { background: #185a80; color: white; }
+.adjustments, .d-pad, .adjust-transform { display: grid; gap: 3px; min-width: 0; }
+.adjustments { grid-template-columns: minmax(0, 40%) minmax(0, 1fr); align-items: center; gap: 6px; }
+.adjustments button { min-width: 0; white-space: normal; padding: 2px 0; font-size: .75rem; }
+.d-pad { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 96px; justify-self: center; width: 100%; }
+.d-pad button:nth-child(1) { grid-area: 2 / 1; }
+.d-pad button:nth-child(2) { grid-area: 1 / 2; }
+.d-pad button:nth-child(3) { grid-area: 3 / 2; }
+.d-pad button:nth-child(4) { grid-area: 2 / 3; }
+.d-pad span { grid-area: 2 / 2; place-self: center; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
+.adjust-transform { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; }
 </style>

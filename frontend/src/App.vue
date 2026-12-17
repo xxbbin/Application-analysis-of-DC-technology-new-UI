@@ -37,7 +37,7 @@ const registeredOverlay = shallowRef<Overlay | null>(null)
 const showRegisteredOverlay = ref(false)
 const registeredOpacity = ref(0)
 const registration = shallowRef<RegistrationPreview | null>(null)
-const registrationMode = ref<RegistrationMode>('free-transform')
+const registrationMode = ref<RegistrationMode>('uniform')
 const inputDialog = ref<InstanceType<typeof DataInputDialog>>()
 const mapView = ref<InstanceType<typeof MapWorkspace>>()
 const results = ref<HTMLElement>()
@@ -199,7 +199,7 @@ function closeInput() {
   docked.value = false
   previewOverlay.value = null
   registration.value = null
-  registrationMode.value = 'free-transform'
+  registrationMode.value = 'uniform'
 }
 const getViewport = () => mapView.value?.viewport()
 async function dockPreview(value: boolean) {
@@ -417,6 +417,6 @@ onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick)
     <SettingsDrawer v-if="showSettings && spec && analysis" :spec="spec" :request="analysis.request"
       :pending="pending" :error="error" @close="showSettings = false; error = ''" @apply="applySettings" />
     <BasemapDialog v-if="showBasemap" :config="basemap" :extent="mapView?.searchExtent()"
-      @apply="basemap = $event; showBasemap = false" @close="showBasemap = false" @locate="locate" />
+      @apply="basemap = $event" @close="showBasemap = false" @locate="locate" />
   </main>
 </template>

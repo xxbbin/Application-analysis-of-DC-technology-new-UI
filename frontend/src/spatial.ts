@@ -260,7 +260,7 @@ export function previewOverlay(plan: Preflight, registration: Registration, anch
 }
 
 export type RegistrationPosition = Required<Pick<Registration, 'center_lon' | 'center_lat' | 'm_per_pixel' | 'rotation_deg'>>
-export type RegistrationMode = 'free-transform' | 'map'
+export type RegistrationMode = 'uniform' | 'free-transform'
 export type RegistrationMethod = 'control-4' | 'control-6' | 'skeleton'
 export type MapViewport = { center: XY; widthMetres: number }
 export type RegistrationPreview = {

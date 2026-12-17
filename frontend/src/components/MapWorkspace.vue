@@ -256,6 +256,8 @@ const controlLine = [
 ]
 const scaleHandle = new Style({ zIndex: 1, image: new Circle({ radius: 6,
   fill: new Fill({ color: '#fff' }), stroke: new Stroke({ color: '#174c79', width: 2 }) }) })
+const freeHandle = new Style({ zIndex: 1, image: new Circle({ radius: 6,
+  fill: new Fill({ color: '#fff3e0' }), stroke: new Stroke({ color: '#c56a12', width: 2 }) }) })
 const rotateHandle = new Style({ zIndex: 1, image: new Circle({ radius: 7,
   fill: new Fill({ color: '#174c79' }), stroke: new Stroke({ color: '#fff', width: 2 }) }) })
 const alignmentLine = new Style({ stroke: new Stroke({ color: '#17616f', width: 2.5, lineDash: [6, 4] }) })
@@ -363,7 +365,6 @@ function registrationHandles() {
   const resolution = map?.getView().getResolution()
   const overlay = props.overlay
   if (!registrationActive.value || !overlay || !resolution) return
-  if (props.registrationMode === 'map' && !aligning.value) return
   const [w, h] = [overlay.width ?? 1, overlay.height ?? 1]
   const onImage = (u: number, v: number) => project(overlayPixelToGeo(overlay, [u * w, v * h]))
   const corners = [[0, 0], [1, 0], [1, 1], [0, 1]]
@@ -398,7 +399,7 @@ function syncRegistrationHandles() {
   rotation.setStyle(rotateHandle)
   controlsSource.addFeatures([stem, rotation, ...handles.corners.map(coordinate => {
     const corner = new Feature<Geometry>(new Point(coordinate))
-    corner.setStyle(scaleHandle)
+    corner.setStyle(props.registrationMode === 'free-transform' ? freeHandle : scaleHandle)
     return corner
   })])
 }
@@ -415,7 +416,6 @@ function paperHandle(pixel: number[], coordinate: XY): PaperHandle | ControlHand
   const control = map?.forEachFeatureAtPixel(pixel, feature => feature.get('control') as ControlHandle | undefined,
     { layerFilter: layer => layer === alignmentLayer, hitTolerance: 2 })
   if (control) return control
-  if (props.registrationMode !== 'free-transform') return
   const handles = registrationHandles()
   if (!handles) return
   const near = (position: number[]) => {
@@ -426,6 +426,62 @@ function paperHandle(pixel: number[], coordinate: XY): PaperHandle | ControlHand
   const corner = handles.corners.findIndex(near)
   if (corner >= 0) return corner
   if (insideOverlay(props.overlay, coordinate)) return 'move'
+}
+
+let spaceHeld = false
+let pan: { id: number; pixel: number[] } | undefined
+
+function panCursor() {
+  if (target.value && !paperDrag) target.value.style.cursor = pan ? 'grabbing' : spaceHeld ? 'grab' : ''
+}
+function onSpace(event: KeyboardEvent) {
+  if (event.code !== 'Space' && event.key !== ' ') return
+  const el = event.target
+  if (el instanceof HTMLElement && (el.closest('input, textarea, select, dialog:modal') || el.isContentEditable)) return
+  event.preventDefault()
+  spaceHeld = true
+  panCursor()
+}
+function releaseSpace(event: KeyboardEvent) {
+  if (event.code !== 'Space' && event.key !== ' ') return
+  spaceHeld = false
+  panCursor()
+}
+function preventAutoScroll(event: MouseEvent) {
+  if (registrationActive.value && event.button === 1) event.preventDefault()
+}
+// Capture before OpenLayers sees pointerdown so panning cannot generate a landmark click.
+function startPan(event: PointerEvent) {
+  clearHover()
+  focusForRegistration()
+  if (!registrationActive.value || !target.value || !map || !(event.button === 1 || (spaceHeld && event.button === 0))) return
+  event.preventDefault()
+  event.stopPropagation()
+  target.value.setPointerCapture(event.pointerId)
+  map.getView().cancelAnimations()
+  pan = { id: event.pointerId, pixel: map.getEventPixel(event) }
+  panCursor()
+}
+function movePan(event: PointerEvent) {
+  if (!map || pan?.id !== event.pointerId) return
+  const pixel = map.getEventPixel(event)
+  const from = map.getCoordinateFromPixel(pan.pixel)
+  const to = map.getCoordinateFromPixel(pixel)
+  if (!from || !to) return
+  map.getView().adjustCenter([from[0] - to[0], from[1] - to[1]])
+  pan.pixel = pixel
+}
+function endPan(event?: PointerEvent) {
+  if (!pan || (event && event.pointerId !== pan.id)) return
+  if (target.value?.hasPointerCapture(pan.id)) target.value.releasePointerCapture(pan.id)
+  pan = undefined
+  panCursor()
+}
+function resetPan() {
+  paperDrag = undefined
+  spaceHeld = false
+  endPan()
+  panCursor()
 }
 
 const paperInteraction = new PointerInteraction({
@@ -461,7 +517,7 @@ const paperInteraction = new PointerInteraction({
       return
     }
     const shift = Boolean((event.originalEvent as MouseEvent).shiftKey || paperDrag.shift)
-    if (typeof kind === 'number' && !shift) {
+    if (typeof kind === 'number' && props.registrationMode === 'free-transform' && !shift) {
       const corners = overlay.corners.map((corner, i) => i === kind ? shifted(corner) : corner)
       emit('registration-change', { transform_mode: 'homography', corners, opacity: current.opacity })
       return
@@ -476,7 +532,7 @@ const paperInteraction = new PointerInteraction({
   },
   handleUpEvent() {
     paperDrag = undefined
-    if (target.value) target.value.style.cursor = ''
+    panCursor()
     return false
   },
 })
@@ -835,14 +891,14 @@ function highlightPoint(point?: PointDCRecommendation) {
 function clearHover() {
   hover.value = undefined
   highlightPoint()
-  if (target.value && !paperDrag) target.value.style.cursor = ''
+  panCursor()
 }
 function focusForRegistration() {
   // OpenLayers' default pan and wheel interactions require focus on a tabbable map.
   if (registrationActive.value) target.value?.focus({ preventScroll: true })
 }
 function hoverAt(pixel: number[], coordinate: number[]) {
-  if (drawing.value || paperDrag || aligning.value) return
+  if (drawing.value || paperDrag || pan || spaceHeld || aligning.value) return
   const handle = paperHandle(pixel, unproject(coordinate))
   if (handle !== undefined) {
     clearHover()
@@ -921,11 +977,20 @@ watch(() => [props.overlay?.opacity, aligning.value, pickingMapTarget.value], sy
 watch(() => [props.overlay, registrationActive.value, props.registrationMode, aligning.value], syncRegistrationHandles)
 watch(() => [props.overlay, props.registration], syncAlignmentMarkers)
 watch(() => props.registration?.skeleton, syncSkeleton)
-watch(registrationActive, active => {
-  if (active) cancelDrawing()
-  else paperDrag = undefined
+watch(registrationActive, (active, _, onCleanup) => {
+  if (!active) return
+  cancelDrawing()
   clearHover()
-})
+  window.addEventListener('keydown', onSpace, true)
+  window.addEventListener('keyup', releaseSpace, true)
+  window.addEventListener('blur', resetPan)
+  onCleanup(() => {
+    window.removeEventListener('keydown', onSpace, true)
+    window.removeEventListener('keyup', releaseSpace, true)
+    window.removeEventListener('blur', resetPan)
+    resetPan()
+  })
+}, { immediate: true })
 watch(() => props.registrationMode, clearHover)
 watch(() => [props.period, props.project], refreshGeography)
 watch(() => [props.mode, props.perspective], () => { refreshHeat(); refreshPaths(); refreshPoints(); updateLayers() })
@@ -953,7 +1018,9 @@ defineExpose({ exportPng, searchExtent, locate, fit, fitOverlay, focusZone, focu
     <div ref="frame" class="map-frame">
       <div ref="target" class="map-viewport" :class="{ 'picking-landmark': aligning }" tabindex="0"
         aria-label="使用方向键平移地图，正负键缩放" @keydown.esc="cancelDrawing"
-        @pointerdown.capture="clearHover(); focusForRegistration()" @wheel.capture="focusForRegistration" @pointerleave="clearHover" />
+        @pointerdown.capture="startPan" @pointermove="movePan" @pointerup="endPan" @pointercancel="endPan"
+        @lostpointercapture="endPan" @mousedown.capture="preventAutoScroll" @auxclick.capture="preventAutoScroll"
+        @wheel.capture="focusForRegistration" @pointerleave="clearHover" />
       <p v-if="tileWarning" class="tile-status notice error" role="status">瓦片加载失败，请检查底图定位设置。</p>
       <div v-if="aligning && registration" class="alignment-guide">
         <p role="status"><strong>第 {{ registration.pairs.length + 1 }}/{{ registration.pointLimit }} 组</strong>

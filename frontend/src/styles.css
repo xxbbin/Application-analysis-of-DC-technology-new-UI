@@ -157,6 +157,8 @@ summary { cursor: pointer; }
 .equation { padding: 6px 8px; color: #1b564f; background: #e1efec; border-radius: 4px; }
 .equation small { display: block; }
 .override-form { border-top: 1px solid var(--line); padding-top: 10px; }
+.field-hint { font-size: .76rem; font-weight: 400; color: var(--muted); line-height: 1.35; }
+.cooling-field { display: grid; gap: 4px; }
 .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(146px, 1fr)); gap: 9px 13px; }
 .analysis-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .analysis-grid h3 { margin-bottom: 7px; }
@@ -213,7 +215,6 @@ tbody tr:last-child td { border-bottom: none; }
 .swatches { display: grid; gap: 5px; max-height: 210px; overflow: auto; }
 .swatches label { grid-template-columns: 1fr 90px; align-items: center; }
 .swatches i { margin-right: 5px; vertical-align: middle; }
-.color-rule { display: grid; align-items: end; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 5px; }
 
 /* The header can occupy more than one row without changing the map height calculation. */
 #app { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -336,9 +337,12 @@ details[open] > summary .ui-icon:last-child { transform: rotate(180deg); }
 .evolution th, .evolution td { padding: 4px; }
 .evolution td { width: 35%; }
 .threshold-details { padding: 7px 9px; border: 1px solid #eed9ad; border-radius: 6px; background: #fff7e7; color: #634414; font-size: .83rem; }
-.threshold-details summary { cursor: pointer; font-weight: 600; }
-.threshold-list { display: grid; gap: 5px; list-style: none; margin: 0; padding: 0; }
-.threshold-details details .threshold-list { margin-top: 5px; }
+.threshold-details summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; list-style: none; font-weight: 600; }
+.threshold-details summary::-webkit-details-marker { display: none; }
+.threshold-details summary .ui-icon { margin-left: auto; }
+.threshold-details > :not(summary), .threshold-card { margin-top: 8px; }
+.threshold-card { padding: 8px; background: #fffdf8; border-radius: 5px; line-height: 1.55; }
+.threshold-card ul { margin: 4px 0 0; padding-left: 1.4em; }
 .threshold-badge { display: inline-block; min-height: 0; margin-right: .4em; padding: 1px 5px; border-radius: 4px; background: #f1e3c5; color: inherit; font-size: .77rem; font-weight: 700; }
 .card-line { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .point-details-summary { color: var(--navy); padding: 5px 0; font-size: 1.1rem; }
@@ -385,6 +389,7 @@ details[open] > summary .ui-icon:last-child { transform: rotate(180deg); }
   white-space: normal; border-radius: 10px; overflow-wrap: anywhere; }
 .ledger-card .ledger-amount { font-size: clamp(1.1rem, 4.2cqw, 1.65rem); color: var(--navy); line-height: 1.3; }
 .ledger-amount small, .ledger-card small { display: block; font-size: .9rem; color: var(--muted); }
+.ledger-card small { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
 .ledger-card[aria-pressed="true"] strong, .selected-row, .scale-toolbar label strong { color: var(--blue); }
 .scale-toolbar { position: sticky; top: 0; z-index: 3; display: grid; grid-template-columns: 1fr auto;
   align-items: center; gap: 3px 10px; padding: 5px 0; background: white; }
@@ -408,7 +413,6 @@ details[open] > summary .ui-icon:last-child { transform: rotate(180deg); }
 .dialog-error { margin: 8px 13px; }
 .data-dialog.docked-data { position: relative; inset: auto; margin: 0; width: 100%; max-height: 100%; height: 100%; overflow: auto; }
 .docked-data .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.docked-data .color-rule { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .settings-drawer {
   inset: 0 0 0 auto; margin: 0; width: min(410px, 100vw); max-width: none; max-height: none; height: 100dvh; border-radius: 0;
   animation: drawer-in .2s ease-out;
