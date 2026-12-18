@@ -732,3 +732,22 @@ class M1CoreTests(unittest.TestCase):
                 available = {k: v for k, v in point.costs_by_sequence_wan_km2_yr.items() if v is not None}
                 self.assertEqual(point.best_sequence_id, min(available, key=available.get))
         self.assertAlmostEqual(capital_recovery_factor(0, 20), .05)
+
+    def test_grid_clip_ignores_degenerate_slivers_without_losing_conservation(self):
+        # 1) Parcel outside grid with only a sub-nanometer grazing sliver into the grid.
+        # 2) Parcel inside grid with only a sub-nanometer overhang outside the grid.
+        inside = parcel("R2", load_kw=2000, geometry=rectangle(0, 0, 100 + 1e-10, 100))
+        outside = parcel("B2", load_kw=1500, geometry=rectangle(100 - 1e-10, 0, 100, 100))
+        req = PlanningRequest(
+            grids=[GridInput(zone_id="main", geometry=rectangle(0, 0, 100, 100))],
+            parcels=[inside, outside],
+            include_breakeven=False,
+        )
+        zones, _, uncovered = prepare_zones(req, "far", self.kb)
+        self.assertEqual(len(zones), 1)
+        self.assertEqual([p.id for p in zones[0].parcels], [inside.id])
+        self.assertAlmostEqual(zones[0].parcels[0].allocation_fraction, 1.0, delta=1e-12)
+        self.assertAlmostEqual(zones[0].parcels[0].total_load_mw, 2.0, delta=1e-9)
+        self.assertEqual([p.id for p in uncovered], [outside.id])
+        self.assertAlmostEqual(uncovered[0].allocation_fraction, 1.0, delta=1e-12)
+        self.assertAlmostEqual(uncovered[0].total_load_mw, 1.5, delta=1e-9)

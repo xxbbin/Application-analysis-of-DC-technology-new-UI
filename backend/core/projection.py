@@ -44,15 +44,25 @@ def _reduced_latitude(lat: float) -> float:
     return atan((1 - _F) * tan(radians(lat)))
 
 
+def _extract_polygons(geometry: BaseGeometry) -> list[BaseGeometry]:
+    if isinstance(geometry, (Polygon, MultiPolygon)):
+        return [] if geometry.is_empty else [geometry]
+    parts = []
+    for sub in getattr(geometry, "geoms", ()):
+        parts.extend(_extract_polygons(sub))
+    return parts
+
+
 def _repair_transformed_polygon(geometry: BaseGeometry) -> BaseGeometry:
-    if geometry.is_valid:
-        return geometry
-    # At a shared vertex, projection and floating-point rounding can turn
-    # valid clipped polygon components into crossing rings or line remnants.
-    repaired = make_valid(geometry)
-    if isinstance(repaired, (Polygon, MultiPolygon)):
-        return repaired
-    return union_all([part for part in getattr(repaired, "geoms", ()) if isinstance(part, (Polygon, MultiPolygon))])
+    if not geometry.is_valid:
+        # At a shared vertex, projection and floating-point rounding can turn
+        # valid clipped polygon components into crossing rings or line remnants.
+        geometry = make_valid(geometry)
+    parts = _extract_polygons(geometry)
+    if not parts:
+        return Polygon()
+    repaired = parts[0] if len(parts) == 1 else union_all(parts)
+    return repaired if isinstance(repaired, (Polygon, MultiPolygon)) else Polygon()
 
 
 @dataclass(frozen=True)
@@ -122,7 +132,7 @@ class LocalProjection:
 
     def unproject(self, geometry: BaseGeometry) -> AreaGeometry:
         geographic = _repair_transformed_polygon(transform(self.inverse, geometry))
-        if geographic.is_empty:
+        if geographic.is_empty or geographic.area <= 0:
             raise ValueError("反算后的多边形面积为零")
         payload = mapping(geographic)
         model = PolygonGeometry if geographic.geom_type == "Polygon" else MultiPolygonGeometry

@@ -172,12 +172,14 @@ def _station_receive(station, added):
 
 def _calculate_zone_parcels(rows, request, horizon, kb, projection):
     station_indices = [
-        i for i, (parcel, fraction, _) in enumerate(rows)
-        if fraction > 0 and normalize_code(parcel.land_code, parcel.land_name, kb) == "U14"
+        i for i, row in enumerate(rows)
+        if row[1] > 0 and normalize_code(row[0].land_code, row[0].land_name, kb) == "U14"
     ]
     results = []
     received = defaultdict(float)
-    for index, (parcel, fraction, geometry) in enumerate(rows):
+    for index, row in enumerate(rows):
+        parcel, fraction, geometry = row[:3]
+        geo_geometry = row[3] if len(row) > 3 else None
         base_area = parcel.area_m2 if parcel.area_m2 is not None else (
             projection.project(parcel.geometry).area if parcel.geometry else 0.0
         )
@@ -192,7 +194,9 @@ def _calculate_zone_parcels(rows, request, horizon, kb, projection):
             cooling=request.district_cooling and bool(station_indices),
         )
         if geometry is not None and fraction < 1:
-            result = result.model_copy(update={"geometry": projection.unproject(geometry)})
+            clipped_geo = geo_geometry if geo_geometry is not None else _try_unproject(projection, geometry)
+            if clipped_geo is not None:
+                result = result.model_copy(update={"geometry": clipped_geo})
         # G1's barrier test uses the area of the original parcel, before grid clipping.
         result = result.model_copy(update={
             "allocation_fraction": fraction,
@@ -273,7 +277,23 @@ def zone_parcel_summary(grid, results, request, projection):
 def _polygonal(geometry):
     if isinstance(geometry, (Polygon, MultiPolygon)):
         return geometry
-    return union_all([part for part in geometry.geoms if isinstance(part, (Polygon, MultiPolygon))])
+    parts = []
+    for sub in getattr(geometry, "geoms", ()):
+        extracted = _polygonal(sub)
+        if not extracted.is_empty:
+            parts.append(extracted)
+    if not parts:
+        return Polygon()
+    return parts[0] if len(parts) == 1 else union_all(parts)
+
+
+def _try_unproject(projection, geometry):
+    if projection is None or geometry is None or geometry.is_empty or geometry.area <= 0:
+        return None
+    try:
+        return projection.unproject(geometry)
+    except ValueError:
+        return None
 
 
 def _exterior_parts(geometry, min_area):
@@ -352,21 +372,41 @@ def prepare_zones(request: PlanningRequest, horizon: Horizon, kb: KnowledgeBase 
             assigned[parcel.zone_id].append((parcel, 1.0, geometry))
             continue
         if geometry is not None and grid_shapes:
-            clips = []
+            entries = []
             for key, grid in grid_shapes.items():
                 intersection = geometry.intersection(grid)
-                if intersection.area > 0:
-                    clip = _polygonal(intersection)
-                    clips.append(clip)
-                    assigned[key].append((parcel.model_copy(update={"zone_id": key}), min(1, clip.area / geometry.area), clip))
-            if clips:
+                if intersection.area <= 0:
+                    continue
+                clip = _polygonal(intersection)
+                if clip.is_empty or clip.area <= 0:
+                    continue
+                part_fraction = min(1.0, clip.area / geometry.area)
+                if part_fraction <= 1e-9:
+                    continue
+                geo_clip = None if part_fraction >= 1.0 else _try_unproject(projection, clip)
+                if part_fraction < 1.0 and geo_clip is None:
+                    continue
+                entries.append((key, clip, part_fraction, geo_clip))
+            if entries:
+                clips = [clip for _, clip, _, _ in entries]
                 covered = union_all(clips).area
                 if not isclose(fsum(c.area for c in clips), covered, rel_tol=1e-9, abs_tol=1e-5):
                     raise ValueError(f"地块 {parcel.id} 与重叠网格相交，无法守恒分摊")
                 fraction = max(0.0, 1 - covered / geometry.area)
-                if fraction > 1e-9:
-                    remainder = _polygonal(geometry.difference(union_all(clips)))
-                    unassigned.append((parcel, fraction, remainder))
+                remainder = _polygonal(geometry.difference(union_all(clips))) if fraction > 1e-9 else Polygon()
+                geo_remainder = _try_unproject(projection, remainder) if fraction > 1e-9 else None
+                absorb_sliver = fraction <= 1e-9 or (geo_remainder is None and fraction <= 1e-3)
+                if absorb_sliver:
+                    if len(entries) == 1:
+                        key, _, _, _ = entries[0]
+                        assigned[key].append((parcel.model_copy(update={"zone_id": key}), 1.0, geometry, None))
+                    else:
+                        for key, clip, _, geo_clip in entries:
+                            assigned[key].append((parcel.model_copy(update={"zone_id": key}), clip.area / covered, clip, geo_clip))
+                else:
+                    for key, clip, part_fraction, geo_clip in entries:
+                        assigned[key].append((parcel.model_copy(update={"zone_id": key}), part_fraction, clip, geo_clip))
+                    unassigned.append((parcel, fraction, remainder if not remainder.is_empty else geometry, geo_remainder))
                 continue
         if not grid_shapes and (len(grids) == 1 or "default" in grids):
             key = "default" if "default" in grids else next(iter(grids))
